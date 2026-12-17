@@ -13,8 +13,16 @@ function formatWorkingHours(totalMinutes: number) {
   return `${hrs}h ${mins < 10 ? '0' : ''}${mins}m`;
 }
 
+function isSuperAdminUser(req: Request): boolean {
+  const role = (req.user?.role || '').toLowerCase();
+  return !!req.user?.isSuperAdmin || role === 'super_admin';
+}
+
 export async function checkIn(req: Request, res: Response) {
   try {
+    if (isSuperAdminUser(req)) {
+      return errorResponse(res, 'Super Admin cannot mark personal attendance', 403);
+    }
     const [empRows] = await db.query('SELECT id, status FROM employees WHERE user_id = ?', [req.user.id]);
     if (empRows.length === 0) return errorResponse(res, 'Employee record not found', 404);
     if (empRows[0].status === 'inactive') return errorResponse(res, 'Inactive employee account cannot check in', 403);
@@ -68,6 +76,9 @@ export async function checkIn(req: Request, res: Response) {
 
 export async function checkOut(req: Request, res: Response) {
   try {
+    if (isSuperAdminUser(req)) {
+      return errorResponse(res, 'Super Admin cannot mark personal attendance', 403);
+    }
     const [empRows] = await db.query('SELECT id FROM employees WHERE user_id = ?', [req.user.id]);
     if (empRows.length === 0) return errorResponse(res, 'Employee record not found', 404);
     const empId = empRows[0].id;
@@ -114,6 +125,9 @@ export async function checkOut(req: Request, res: Response) {
 
 export async function getTodayAttendance(req: Request, res: Response) {
   try {
+    if (isSuperAdminUser(req)) {
+      return successResponse(res, null);
+    }
     const [empRows] = await db.query('SELECT id, first_name, last_name FROM employees WHERE user_id = ?', [req.user.id]);
     if (empRows.length === 0) return errorResponse(res, 'Employee not found', 404);
 

@@ -1,5 +1,6 @@
 import express from 'express';
-import { authMiddleware, roleMiddleware } from '../middleware/authmiddleware.js';
+import { authMiddleware } from '../middleware/authmiddleware.js';
+import { requirePermission } from '../middleware/permission.middleware.js';
 import {
   getPolicies, getPolicy, createPolicy, updatePolicy, deletePolicy,
   previewPolicy, syncAllBalancesEndpoint, getEmployeeCurrentPolicy
@@ -7,14 +8,15 @@ import {
 
 const router = express.Router();
 
-router.get('/', authMiddleware, roleMiddleware('admin', 'hr'), getPolicies);
-router.get('/current-policy/:employeeId', authMiddleware, roleMiddleware('admin', 'hr'), getEmployeeCurrentPolicy);
-router.get('/:id', authMiddleware, roleMiddleware('admin', 'hr'), getPolicy);
-router.post('/', authMiddleware, roleMiddleware('admin', 'hr'), createPolicy);
-router.put('/:id', authMiddleware, roleMiddleware('admin', 'hr'), updatePolicy);
-router.delete('/:id', authMiddleware, roleMiddleware('admin', 'hr'), deletePolicy);
-router.post('/preview', authMiddleware, roleMiddleware('admin', 'hr'), previewPolicy);
-router.post('/sync-all', authMiddleware, roleMiddleware('admin', 'hr'), syncAllBalancesEndpoint);
+const manage = requirePermission('leaves', 'manage_balances');
+
+router.get('/', authMiddleware, manage, getPolicies);
+router.get('/current-policy/:employeeId', authMiddleware, manage, getEmployeeCurrentPolicy);
+router.get('/:id', authMiddleware, manage, getPolicy);
+router.post('/', authMiddleware, manage, createPolicy);
+router.put('/:id', authMiddleware, manage, updatePolicy);
+router.delete('/:id', authMiddleware, manage, deletePolicy);
+router.post('/preview', authMiddleware, manage, previewPolicy);
+router.post('/sync-all', authMiddleware, manage, syncAllBalancesEndpoint);
 
 export default router;
-

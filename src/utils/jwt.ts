@@ -4,6 +4,8 @@ export interface TokenUser {
   id: number;
   email: string;
   role: string;
+  roleId?: number;
+  isSuperAdmin?: boolean;
 }
 
 export function generateToken(user: TokenUser): string {
@@ -15,7 +17,9 @@ export function generateToken(user: TokenUser): string {
     {
       id: user.id,
       email: user.email,
-      role: user.role
+      role: user.role,
+      roleId: user.roleId,
+      isSuperAdmin: !!user.isSuperAdmin
     },
     process.env.JWT_SECRET as string,
     options

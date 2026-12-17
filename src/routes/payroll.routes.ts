@@ -1,15 +1,16 @@
 import express from 'express';
-import { authMiddleware, roleMiddleware } from '../middleware/authmiddleware.js';
+import { authMiddleware } from '../middleware/authmiddleware.js';
+import { requirePermission } from '../middleware/permission.middleware.js';
 import { getPayrolls, getPayroll, createPayroll, updatePayroll, processPayroll, markAsPaid, deletePayroll } from '../controllers/payroll.controller.js';
 
 const router = express.Router();
 
-router.get('/', authMiddleware, getPayrolls);
-router.get('/:id', authMiddleware, getPayroll);
-router.post('/', authMiddleware, roleMiddleware('admin', 'hr'), createPayroll);
-router.put('/:id', authMiddleware, roleMiddleware('admin', 'hr'), updatePayroll);
-router.patch('/:id/process', authMiddleware, roleMiddleware('admin', 'hr'), processPayroll);
-router.patch('/:id/paid', authMiddleware, roleMiddleware('admin', 'hr'), markAsPaid);
-router.delete('/:id', authMiddleware, roleMiddleware('admin', 'hr'), deletePayroll);
+router.get('/', authMiddleware, requirePermission('payroll', 'view'), getPayrolls);
+router.get('/:id', authMiddleware, requirePermission('payroll', 'view'), getPayroll);
+router.post('/', authMiddleware, requirePermission('payroll', 'create'), createPayroll);
+router.put('/:id', authMiddleware, requirePermission('payroll', 'edit'), updatePayroll);
+router.patch('/:id/process', authMiddleware, requirePermission('payroll', 'process'), processPayroll);
+router.patch('/:id/paid', authMiddleware, requirePermission('payroll', 'mark_paid'), markAsPaid);
+router.delete('/:id', authMiddleware, requirePermission('payroll', 'delete'), deletePayroll);
 
 export default router;

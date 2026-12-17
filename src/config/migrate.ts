@@ -370,6 +370,87 @@ async function migrate() {
     `);
     console.log('✔ audit_logs table ready');
 
+  // ─── RBAC: roles, modules, permissions ─────────────────────────────────
+    try {
+      await conn.query(
+        `ALTER TABLE users MODIFY COLUMN role VARCHAR(50) NOT NULL DEFAULT 'employee'`
+      );
+    } catch (e) {}
+    try {
+      await conn.query(`ALTER TABLE users ADD COLUMN role_id INT NULL`);
+    } catch (e) {}
+
+    await conn.query(`
+      CREATE TABLE IF NOT EXISTS app_roles (
+        id INT PRIMARY KEY AUTO_INCREMENT,
+        slug VARCHAR(60) NOT NULL UNIQUE,
+        name VARCHAR(120) NOT NULL,
+        description TEXT NULL,
+        is_system TINYINT(1) DEFAULT 0,
+        is_super_admin TINYINT(1) DEFAULT 0,
+        is_active TINYINT(1) DEFAULT 1,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+      )
+    `);
+
+    await conn.query(`
+      CREATE TABLE IF NOT EXISTS app_modules (
+        id INT PRIMARY KEY AUTO_INCREMENT,
+        module_key VARCHAR(60) NOT NULL UNIQUE,
+        name VARCHAR(120) NOT NULL,
+        route VARCHAR(120) NULL,
+        nav_group VARCHAR(60) NULL,
+        sort_order INT DEFAULT 0
+      )
+    `);
+
+    await conn.query(`
+      CREATE TABLE IF NOT EXISTS app_permissions (
+        id INT PRIMARY KEY AUTO_INCREMENT,
+        module_key VARCHAR(60) NOT NULL,
+        action_key VARCHAR(60) NOT NULL,
+        label VARCHAR(120) NOT NULL,
+        UNIQUE KEY uq_module_action (module_key, action_key),
+        FOREIGN KEY (module_key) REFERENCES app_modules(module_key) ON DELETE CASCADE
+      )
+    `);
+
+    await conn.query(`
+      CREATE TABLE IF NOT EXISTS role_permissions (
+        role_id INT NOT NULL,
+        permission_id INT NOT NULL,
+        PRIMARY KEY (role_id, permission_id),
+        FOREIGN KEY (role_id) REFERENCES app_roles(id) ON DELETE CASCADE,
+        FOREIGN KEY (permission_id) REFERENCES app_permissions(id) ON DELETE CASCADE
+      )
+    `);
+
+    await conn.query(`
+      CREATE TABLE IF NOT EXISTS permission_audit_logs (
+        id INT PRIMARY KEY AUTO_INCREMENT,
+        actor_user_id INT NOT NULL,
+        target_role_id INT NOT NULL,
+        previous_permissions JSON NOT NULL,
+        new_permissions JSON NOT NULL,
+        ip_address VARCHAR(45) NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (actor_user_id) REFERENCES users(id),
+        FOREIGN KEY (target_role_id) REFERENCES app_roles(id)
+      )
+    `);
+
+    try {
+      await conn.query(`
+        ALTER TABLE users
+        ADD CONSTRAINT fk_users_role_id FOREIGN KEY (role_id) REFERENCES app_roles(id) ON DELETE SET NULL
+      `);
+    } catch (e) {}
+
+    const { seedRbac } = await import('./seedRbac.js');
+    await seedRbac(conn);
+    console.log('✔ RBAC tables seeded');
+
     // ─── Employee Documents ────────────────────────────────────────────────
     await conn.query(`
       CREATE TABLE IF NOT EXISTS employee_documents (
@@ -455,7 +536,7 @@ async function migrate() {
 
     // ─── Users & Employees ─────────────────────────────────────────────────
     const usersToSeed = [
-      { name: 'Admin User', email: 'admin@company.com', password: 'Admin@123', role: 'admin', emp: { first_name: 'Admin', last_name: 'User', dept: 'IT', desig: 'Team Lead', salary: 150000 } },
+      { name: 'Super Admin', email: 'admin@company.com', password: 'Admin@123', role: 'super_admin', emp: { first_name: 'Super', last_name: 'Admin', dept: 'IT', desig: 'Team Lead', salary: 150000 } },
       { name: 'Sarah HR', email: 'hr@company.com', password: 'Hr@123', role: 'hr', emp: { first_name: 'Sarah', last_name: 'HR', dept: 'HR', desig: 'HR Manager', salary: 90000 } },
       { name: 'Mike Manager', email: 'manager@company.com', password: 'Manager@123', role: 'manager', emp: { first_name: 'Mike', last_name: 'Manager', dept: 'IT', desig: 'Team Lead', salary: 110000 } },
       { name: 'John Smith', email: 'john.smith@company.com', password: 'Emp@123', role: 'employee', emp: { first_name: 'John', last_name: 'Smith', dept: 'IT', desig: 'Software Engineer', salary: 75000 } },
@@ -481,7 +562,9 @@ async function migrate() {
         userId = r.insertId;
       } else {
         userId = existing[0].id;
-        await conn.query('UPDATE users SET role = ? WHERE id = ?', [u.role, userId]);
+        const [roleRow] = await conn.query('SELECT id FROM app_roles WHERE slug = ? LIMIT 1', [u.role]);
+        const roleId = roleRow?.[0]?.id || null;
+        await conn.query('UPDATE users SET role = ?, role_id = ? WHERE id = ?', [u.role, roleId, userId]);
       }
       userIds[u.email] = userId;
 

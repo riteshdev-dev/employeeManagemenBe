@@ -24,6 +24,7 @@ import dashboardRoutes from './src/routes/dashboard.routes.js';
 import profileRoutes from './src/routes/profile.routes.js';
 import policyRoutes from './src/routes/policy.routes.js';
 import departmentPolicyRoutes from './src/routes/departmentPolicy.routes.js';
+import rbacRoutes from './src/routes/rbac.routes.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -95,6 +96,7 @@ app.use('/api/notifications', notificationRoutes);
 app.use('/api/reports', reportRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/profile', profileRoutes);
+app.use('/api/rbac', rbacRoutes);
 
 // Health check
 app.get('/', (_req: Request, res: Response) => {

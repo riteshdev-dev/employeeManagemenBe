@@ -88,9 +88,14 @@ export async function login(req: Request, res: Response) {
     }
 
     const [users] = await db.query(
-      `SELECT id, name, email, password, role, is_active
-       FROM users
-       WHERE email = ?`,
+      `SELECT u.id, u.name, u.email, u.password, u.role, u.role_id, u.is_active,
+              r.slug AS role_slug, r.id AS resolved_role_id, r.is_super_admin
+       FROM users u
+       LEFT JOIN app_roles r ON r.id = COALESCE(
+         u.role_id,
+         (SELECT id FROM app_roles ar WHERE ar.slug = u.role LIMIT 1)
+       )
+       WHERE u.email = ?`,
       [email]
     );
 
@@ -121,8 +126,21 @@ export async function login(req: Request, res: Response) {
       });
     }
 
-    // Generate JWT
-    const token = generateToken(user);
+    const roleSlug = (user.role_slug || user.role || 'employee').toLowerCase();
+    const roleId = user.resolved_role_id ?? user.role_id ?? undefined;
+    const isSuperAdmin = !!user.is_super_admin;
+
+    if (roleId && !user.role_id) {
+      await db.query('UPDATE users SET role_id = ?, role = ? WHERE id = ?', [roleId, roleSlug, user.id]);
+    }
+
+    const token = generateToken({
+      id: user.id,
+      email: user.email,
+      role: roleSlug,
+      roleId,
+      isSuperAdmin
+    });
 
     return res.status(200).json({
       message: 'Login successful',
@@ -131,7 +149,9 @@ export async function login(req: Request, res: Response) {
         id: user.id,
         name: user.name,
         email: user.email,
-        role: user.role
+        role: roleSlug,
+        roleId,
+        isSuperAdmin
       }
     });
 

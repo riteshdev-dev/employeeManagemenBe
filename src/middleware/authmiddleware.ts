@@ -35,8 +35,10 @@ export function roleMiddleware(...allowedRoles: string[]) {
     if (!req.user) {
       return res.status(401).json({ success: false, message: 'Unauthorized' });
     }
+    if (req.user.isSuperAdmin) return next();
     const userRole = (req.user.role || '').toLowerCase();
     const normalizedAllowed = allowedRoles.map((r) => r.toLowerCase());
+    if (normalizedAllowed.includes('admin') && userRole === 'super_admin') return next();
     if (!normalizedAllowed.includes(userRole)) {
       return res.status(403).json({
         success: false,
