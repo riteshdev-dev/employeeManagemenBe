@@ -1,5 +1,5 @@
 import type { Request, Response } from 'express';
-import { db } from '../config/db.js';
+import { db, sqlArg } from '../config/db.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 import { logAudit } from '../utils/audit.js';
 
@@ -12,8 +12,8 @@ export async function syncDepartmentEmployeeBalances(departmentId: number, year:
   const deptId = departmentId;
 
   // Fetch active department policy
-  const [polRows] = await db.query(
-    'SELECT * FROM department_leave_policies WHERE department_id = ? AND leave_year = ? AND is_active = 1',
+  const polRows = await db.query(
+    'SELECT * FROM department_leave_policies WHERE department_id = $1 AND leave_year = $2 AND is_active = 1',
     [deptId, yr]
   );
 
@@ -33,12 +33,12 @@ export async function syncDepartmentEmployeeBalances(departmentId: number, year:
   };
 
   // Get active employees in department
-  const [employees] = await db.query(
-    'SELECT id FROM employees WHERE department_id = ? AND status = "active"',
+  const employees = await db.query(
+    "SELECT id FROM employees WHERE department_id = $1 AND status = 'active'",
     [deptId]
   );
 
-  const [leaveTypes] = await db.query('SELECT id, name FROM leave_types');
+  const leaveTypes = await db.query('SELECT id, name FROM leave_types');
 
   for (const emp of employees) {
     for (const lt of leaveTypes) {
@@ -49,29 +49,29 @@ export async function syncDepartmentEmployeeBalances(departmentId: number, year:
       else if (ltName.includes('unpaid')) total = policyQuotas.unpaid;
 
       // Calculate approved used days from approved leave requests
-      const [[{ approved_used }]] = await db.query(
+      const [{ approved_used }] = await db.query(
         `SELECT COALESCE(SUM(days), 0) as approved_used
          FROM leave_requests
-         WHERE employee_id = ? AND leave_type_id = ? AND status = 'approved' AND YEAR(start_date) = ?`,
+         WHERE employee_id = $1 AND leave_type_id = $2 AND status = 'approved' AND EXTRACT(YEAR FROM start_date)::int = $3`,
         [emp.id, lt.id, yr]
       );
 
       const used = parseFloat(approved_used || 0);
       const rem = Math.max(0, total - used);
 
-      const [existing] = await db.query(
-        'SELECT id FROM leave_balances WHERE employee_id = ? AND leave_type_id = ? AND year = ?',
+      const existing = await db.query(
+        'SELECT id FROM leave_balances WHERE employee_id = $1 AND leave_type_id = $2 AND year = $3',
         [emp.id, lt.id, yr]
       );
 
       if (existing.length > 0) {
         await db.query(
-          'UPDATE leave_balances SET total_days = ?, used_days = ?, remaining_days = ? WHERE id = ?',
+          'UPDATE leave_balances SET total_days = $1, used_days = $2, remaining_days = $3 WHERE id = $4',
           [total, used, rem, existing[0].id]
         );
       } else {
         await db.query(
-          'INSERT INTO leave_balances (employee_id, leave_type_id, year, total_days, used_days, remaining_days) VALUES (?,?,?,?,?,?)',
+          'INSERT INTO leave_balances (employee_id, leave_type_id, year, total_days, used_days, remaining_days) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id',
           [emp.id, lt.id, yr, total, used, rem]
         );
       }
@@ -91,15 +91,14 @@ export async function getDepartmentPolicies(req: Request, res: Response) {
     let where = '1=1';
     const params = [];
 
-    if (year) { where += ' AND dlp.leave_year = ?'; params.push(year); }
-    if (department_id) { where += ' AND dlp.department_id = ?'; params.push(department_id); }
+    if (year) { where += ` AND dlp.leave_year = ${sqlArg(params, year)}`; }
+    if (department_id) { where += ` AND dlp.department_id = ${sqlArg(params, department_id)}`; }
     if (search) {
-      where += ' AND (d.name LIKE ? OR u.name LIKE ?)';
       const s = `%${search}%`;
-      params.push(s, s);
+      where += ` AND (d.name LIKE ${sqlArg(params, s)} OR u.name LIKE ${sqlArg(params, s)})`;
     }
 
-    const [rows] = await db.query(
+    const rows = await db.query(
       `SELECT dlp.*,
               d.name as department_name,
               u.name as creator_name
@@ -124,12 +123,12 @@ export async function getDepartmentPolicies(req: Request, res: Response) {
  */
 export async function getDepartmentPolicy(req: Request, res: Response) {
   try {
-    const [rows] = await db.query(
+    const rows = await db.query(
       `SELECT dlp.*, d.name as department_name, u.name as creator_name
        FROM department_leave_policies dlp
        JOIN departments d ON dlp.department_id = d.id
        LEFT JOIN users u ON dlp.created_by = u.id
-       WHERE dlp.id = ?`,
+       WHERE dlp.id = $1`,
       [req.params.id]
     );
 
@@ -165,15 +164,15 @@ export async function createDepartmentPolicy(req: Request, res: Response) {
     }
 
     // Check if department exists
-    const [deptRows] = await db.query('SELECT name FROM departments WHERE id = ?', [deptId]);
+    const deptRows = await db.query('SELECT name FROM departments WHERE id = $1', [deptId]);
     if (deptRows.length === 0) {
       return errorResponse(res, 'Department not found', 404);
     }
     const deptName = deptRows[0].name;
 
     // Duplicate Check: ONE default policy per department_id + leave_year
-    const [existing] = await db.query(
-      'SELECT id FROM department_leave_policies WHERE department_id = ? AND leave_year = ?',
+    const existing = await db.query(
+      'SELECT id FROM department_leave_policies WHERE department_id = $1 AND leave_year = $2',
       [deptId, yr]
     );
 
@@ -185,18 +184,18 @@ export async function createDepartmentPolicy(req: Request, res: Response) {
       );
     }
 
-    const [result] = await db.query(
+    const result = await db.query(
       `INSERT INTO department_leave_policies
        (department_id, leave_year, casual_days, sick_days, earned_days, unpaid_allowed, unpaid_days, is_active, created_by)
-       VALUES (?,?,?,?,?,?,?,1,?)`,
+       VALUES ($1,$2,$3,$4,$5,$6,$7,1,$8) RETURNING id`,
       [deptId, yr, cDays, sDays, eDays, uAllowed, uDays, req.user.id]
     );
 
     // Sync employee leave balances in that department
     await syncDepartmentEmployeeBalances(deptId, yr);
-    await logAudit(req.user.id, 'CREATE', 'department_leave_policies', result.insertId, `Created default leave policy for ${deptName} (${yr})`, req.ip);
+    await logAudit(req.user.id, 'CREATE', 'department_leave_policies', result[0].id, `Created default leave policy for ${deptName} (${yr})`, req.ip);
 
-    return successResponse(res, { id: result.insertId }, `Default leave policy for ${deptName} (${yr}) created successfully`, 201);
+    return successResponse(res, { id: result[0].id }, `Default leave policy for ${deptName} (${yr}) created successfully`, 201);
   } catch (err) {
     console.error('Create department policy error:', err);
     return errorResponse(res, 'Failed to create department leave policy');
@@ -212,7 +211,7 @@ export async function updateDepartmentPolicy(req: Request, res: Response) {
     const { id } = req.params;
     const { casual_days, sick_days, earned_days, unpaid_allowed, unpaid_days, is_active } = req.body;
 
-    const [polRows] = await db.query('SELECT * FROM department_leave_policies WHERE id = ?', [id]);
+    const polRows = await db.query('SELECT * FROM department_leave_policies WHERE id = $1', [id]);
     if (polRows.length === 0) return errorResponse(res, 'Department leave policy not found', 404);
 
     const pol = polRows[0];
@@ -229,13 +228,13 @@ export async function updateDepartmentPolicy(req: Request, res: Response) {
 
     await db.query(
       `UPDATE department_leave_policies SET
-         casual_days = ?,
-         sick_days = ?,
-         earned_days = ?,
-         unpaid_allowed = ?,
-         unpaid_days = ?,
-         is_active = ?
-       WHERE id = ?`,
+         casual_days = $1,
+         sick_days = $2,
+         earned_days = $3,
+         unpaid_allowed = $4,
+         unpaid_days = $5,
+         is_active = $6
+       WHERE id = $7`,
       [cDays, sDays, eDays, uAllowed, uDays, active, id]
     );
 
@@ -257,13 +256,13 @@ export async function updateDepartmentPolicy(req: Request, res: Response) {
 export async function deactivateDepartmentPolicy(req: Request, res: Response) {
   try {
     const { id } = req.params;
-    const [polRows] = await db.query('SELECT * FROM department_leave_policies WHERE id = ?', [id]);
+    const polRows = await db.query('SELECT * FROM department_leave_policies WHERE id = $1', [id]);
     if (polRows.length === 0) return errorResponse(res, 'Department leave policy not found', 404);
 
     const pol = polRows[0];
     const newStatus = pol.is_active ? 0 : 1;
 
-    await db.query('UPDATE department_leave_policies SET is_active = ? WHERE id = ?', [newStatus, id]);
+    await db.query('UPDATE department_leave_policies SET is_active = $1 WHERE id = $2', [newStatus, id]);
     await syncDepartmentEmployeeBalances(pol.department_id, pol.leave_year);
 
     const actionText = newStatus ? 'activated' : 'deactivated';

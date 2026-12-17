@@ -1,68 +1,47 @@
-import fs from 'fs';
-import mysql from 'mysql2/promise';
-import type { ConnectionOptions } from 'mysql2/promise';
+import type { QueryResultRow } from 'pg';
+import { types } from 'pg';
 import 'dotenv/config';
+import { pgPool } from './postgres.js';
 
-/** Loose mysql2 pool typing so controllers can use rows like the original JS. */
-export interface AppConn {
-  query: (sql: string, values?: unknown) => Promise<[any, any]>;
-  release: () => void;
+types.setTypeParser(20, (value) => Number(value));
+types.setTypeParser(1700, (value) => Number(value));
+types.setTypeParser(1082, (value) => value);
+types.setTypeParser(1083, (value) => value);
+
+type Runner = {
+  query: (sql: string, params?: unknown[]) => Promise<{ rows: QueryResultRow[] }>;
+};
+
+/** Push a value and return its PostgreSQL placeholder (`$1`, `$2`, ...). */
+export function sqlArg(params: unknown[], value: unknown): string {
+  params.push(value);
+  return `$${params.length}`;
 }
 
-export interface AppDb {
-  query: (sql: string, values?: unknown) => Promise<[any, any]>;
-  execute: (sql: string, values?: unknown) => Promise<[any, any]>;
-  getConnection: () => Promise<AppConn>;
+async function rows(runner: Runner, sql: string, params?: unknown[]): Promise<any[]> {
+  const result = await runner.query(sql, params ?? []);
+  return result.rows;
 }
 
-export let db: AppDb;
-
-function sslRequested(): boolean {
-  const flag = (process.env.DB_SSL || '').trim().toLowerCase();
-  return flag === 'true' || flag === '1' || flag === 'require' || !!process.env.DB_SSL_CA?.trim();
-}
-
-/** PEM text, or a filesystem path to a CA file. */
-function trustedCa(): string | undefined {
-  const raw = process.env.DB_SSL_CA?.trim();
-  if (!raw) return undefined;
-  const pem = raw.includes('BEGIN CERTIFICATE') ? raw : (fs.existsSync(raw) ? fs.readFileSync(raw, 'utf8') : raw);
-  return pem.replace(/\\n/g, '\n');
-}
-
-/** Shared options for the pool, migrate, and scripts. SSL stays off unless DB_SSL is enabled. */
-export function mysqlConnectionOptions(extra: Partial<ConnectionOptions> = {}): ConnectionOptions {
-  const options: ConnectionOptions = {
-    host: process.env.DB_HOST,
-    port: Number(process.env.DB_PORT) || 3306,
-    user: process.env.DB_USER,
-    password: process.env.DB_PASSWORD,
-    database: process.env.DB_NAME,
-    ...extra
-  };
-
-  if (sslRequested()) {
-    const ca = trustedCa();
-    options.ssl = {
-      minVersion: 'TLSv1.2',
-      rejectUnauthorized: true,
-      ...(ca ? { ca } : {})
+export const db = {
+  query: (sql: string, params?: unknown[]) => rows(pgPool, sql, params),
+  async getConnection() {
+    const client = await pgPool.connect();
+    return {
+      query: (sql: string, params?: unknown[]) => rows(client, sql, params),
+      release: () => client.release()
     };
   }
-
-  return options;
-}
+};
 
 export async function testdbconnection(): Promise<void> {
   try {
-    const pool = mysql.createPool(mysqlConnectionOptions());
-
-    db = pool as unknown as AppDb;
-
-    const dbConnection = await db.getConnection();
-    console.log('My Sql Connected Successfully');
-    dbConnection.release();
+    if (!process.env.DATABASE_URL?.trim() && String(process.env.DB_PORT || '') === '3306') {
+      console.error('DB_PORT is 3306. Set DATABASE_URL or DB_PORT=5432 before starting.');
+    }
+    await db.query('SELECT 1');
+    console.log('PostgreSQL connected successfully');
   } catch (error) {
-    console.error('My Sql connection Error', error);
+    console.error('PostgreSQL connection error', error);
   }
 }

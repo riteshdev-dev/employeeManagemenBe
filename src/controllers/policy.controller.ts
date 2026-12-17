@@ -1,5 +1,5 @@
 import type { Request, Response } from 'express';
-import { db } from '../config/db.js';
+import { db, sqlArg } from '../config/db.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 import { logAudit } from '../utils/audit.js';
 
@@ -15,16 +15,16 @@ export async function resolveEmployeePolicy(emp: any, year: number) {
   const yr = year;
 
   // 1. Employee Specific
-  const [empPol] = await db.query(
-    'SELECT * FROM leave_policies WHERE scope_type = "EMPLOYEE" AND employee_id = ? AND leave_year = ? AND is_active = 1',
+  const empPol = await db.query(
+    "SELECT * FROM leave_policies WHERE scope_type = 'EMPLOYEE' AND employee_id = $1 AND leave_year = $2 AND is_active = 1",
     [emp.id, yr]
   );
   if (empPol.length > 0) return empPol[0];
 
   // 2. Department + Designation
   if (emp.department_id && emp.designation_id) {
-    const [deptDesigPol] = await db.query(
-      'SELECT * FROM leave_policies WHERE scope_type = "DEPARTMENT_DESIGNATION" AND department_id = ? AND designation_id = ? AND leave_year = ? AND is_active = 1',
+    const deptDesigPol = await db.query(
+      "SELECT * FROM leave_policies WHERE scope_type = 'DEPARTMENT_DESIGNATION' AND department_id = $1 AND designation_id = $2 AND leave_year = $3 AND is_active = 1",
       [emp.department_id, emp.designation_id, yr]
     );
     if (deptDesigPol.length > 0) return deptDesigPol[0];
@@ -32,8 +32,8 @@ export async function resolveEmployeePolicy(emp: any, year: number) {
 
   // 3. Designation Specific
   if (emp.designation_id) {
-    const [desigPol] = await db.query(
-      'SELECT * FROM leave_policies WHERE scope_type = "DESIGNATION" AND designation_id = ? AND leave_year = ? AND is_active = 1',
+    const desigPol = await db.query(
+      "SELECT * FROM leave_policies WHERE scope_type = 'DESIGNATION' AND designation_id = $1 AND leave_year = $2 AND is_active = 1",
       [emp.designation_id, yr]
     );
     if (desigPol.length > 0) return desigPol[0];
@@ -41,8 +41,8 @@ export async function resolveEmployeePolicy(emp: any, year: number) {
 
   // Department Specific Default Policy from department_leave_policies table
   if (emp.department_id) {
-    const [deptDlp] = await db.query(
-      'SELECT * FROM department_leave_policies WHERE department_id = ? AND leave_year = ? AND is_active = 1',
+    const deptDlp = await db.query(
+      'SELECT * FROM department_leave_policies WHERE department_id = $1 AND leave_year = $2 AND is_active = 1',
       [emp.department_id, yr]
     );
     if (deptDlp.length > 0) {
@@ -56,8 +56,8 @@ export async function resolveEmployeePolicy(emp: any, year: number) {
       };
     }
 
-    const [deptPol] = await db.query(
-      'SELECT * FROM leave_policies WHERE scope_type = "DEPARTMENT" AND department_id = ? AND leave_year = ? AND is_active = 1',
+    const deptPol = await db.query(
+      "SELECT * FROM leave_policies WHERE scope_type = 'DEPARTMENT' AND department_id = $1 AND leave_year = $2 AND is_active = 1",
       [emp.department_id, yr]
     );
     if (deptPol.length > 0) return deptPol[0];
@@ -65,8 +65,8 @@ export async function resolveEmployeePolicy(emp: any, year: number) {
 
 
   // 5. Company Default
-  const [companyPol] = await db.query(
-    'SELECT * FROM leave_policies WHERE scope_type = "COMPANY" AND leave_year = ? AND is_active = 1',
+  const companyPol = await db.query(
+    "SELECT * FROM leave_policies WHERE scope_type = 'COMPANY' AND leave_year = $1 AND is_active = 1",
     [yr]
   );
   if (companyPol.length > 0) return companyPol[0];
@@ -86,12 +86,12 @@ export async function resolveEmployeePolicy(emp: any, year: number) {
  * Sync leave balances for a single employee for a given year based on priority policy
  */
 export async function syncEmployeeBalances(empId: number, year: number) {
-  const [empRows] = await db.query('SELECT id, department_id, designation_id FROM employees WHERE id = ?', [empId]);
+  const empRows = await db.query('SELECT id, department_id, designation_id FROM employees WHERE id = $1', [empId]);
   if (empRows.length === 0) return;
   const emp = empRows[0];
   const policy = await resolveEmployeePolicy(emp, year);
 
-  const [leaveTypes] = await db.query('SELECT id, name FROM leave_types');
+  const leaveTypes = await db.query('SELECT id, name FROM leave_types');
   const policyQuotas = {
     casual: parseFloat(policy.casual_days || 12),
     sick: parseFloat(policy.sick_days || 10),
@@ -106,8 +106,8 @@ export async function syncEmployeeBalances(empId: number, year: number) {
     else if (ltName.includes('earned')) total = policyQuotas.earned;
     else if (ltName.includes('unpaid')) total = policyQuotas.unpaid;
 
-    const [existing] = await db.query(
-      'SELECT id, used_days FROM leave_balances WHERE employee_id = ? AND leave_type_id = ? AND year = ?',
+    const existing = await db.query(
+      'SELECT id, used_days FROM leave_balances WHERE employee_id = $1 AND leave_type_id = $2 AND year = $3',
       [empId, lt.id, year]
     );
 
@@ -115,12 +115,12 @@ export async function syncEmployeeBalances(empId: number, year: number) {
       const used = parseFloat(existing[0].used_days || 0);
       const rem = Math.max(0, total - used);
       await db.query(
-        'UPDATE leave_balances SET total_days = ?, remaining_days = ? WHERE id = ?',
+        'UPDATE leave_balances SET total_days = $1, remaining_days = $2 WHERE id = $3',
         [total, rem, existing[0].id]
       );
     } else {
       await db.query(
-        'INSERT INTO leave_balances (employee_id, leave_type_id, year, total_days, used_days, remaining_days) VALUES (?,?,?,?,0,?)',
+        'INSERT INTO leave_balances (employee_id, leave_type_id, year, total_days, used_days, remaining_days) VALUES ($1,$2,$3,$4,0,$5) RETURNING id',
         [empId, lt.id, year, total, total]
       );
     }
@@ -131,7 +131,7 @@ export async function syncEmployeeBalances(empId: number, year: number) {
  * Sync leave balances for all active employees for a given year
  */
 export async function syncAllEmployeeBalances(year: number) {
-  const [employees] = await db.query('SELECT id FROM employees WHERE status = "active"');
+  const employees = await db.query("SELECT id FROM employees WHERE status = 'active'");
   for (const emp of employees) {
     await syncEmployeeBalances(emp.id, year);
   }
@@ -142,19 +142,18 @@ export async function getPolicies(req: Request, res: Response) {
     const year = req.query.year ? parseInt(String(req.query.year ?? ''), 10) : new Date().getFullYear();
     const { scope_type, department_id, designation_id, search } = req.query;
 
-    let where = 'lp.leave_year = ?';
+    let where = 'lp.leave_year = $1';
     const params: any[] = [year];
 
-    if (scope_type) { where += ' AND lp.scope_type = ?'; params.push(scope_type); }
-    if (department_id) { where += ' AND lp.department_id = ?'; params.push(department_id); }
-    if (designation_id) { where += ' AND lp.designation_id = ?'; params.push(designation_id); }
+    if (scope_type) { where += ` AND lp.scope_type = ${sqlArg(params, scope_type)}`; }
+    if (department_id) { where += ` AND lp.department_id = ${sqlArg(params, department_id)}`; }
+    if (designation_id) { where += ` AND lp.designation_id = ${sqlArg(params, designation_id)}`; }
     if (search) {
-      where += ' AND (lp.policy_name LIKE ? OR d.name LIKE ? OR des.name LIKE ? OR e.first_name LIKE ? OR e.last_name LIKE ?)';
       const s = `%${search}%`;
-      params.push(s, s, s, s, s);
+      where += ` AND (lp.policy_name LIKE ${sqlArg(params, s)} OR d.name LIKE ${sqlArg(params, s)} OR des.name LIKE ${sqlArg(params, s)} OR e.first_name LIKE ${sqlArg(params, s)} OR e.last_name LIKE ${sqlArg(params, s)})`;
     }
 
-    const [rows] = await db.query(
+    const rows = await db.query(
       `SELECT lp.*,
               d.name as department_name,
               des.name as designation_name,
@@ -179,14 +178,14 @@ export async function getPolicies(req: Request, res: Response) {
 
 export async function getPolicy(req: Request, res: Response) {
   try {
-    const [rows] = await db.query(
+    const rows = await db.query(
       `SELECT lp.*, d.name as department_name, des.name as designation_name,
               CONCAT(e.first_name, ' ', e.last_name) as employee_name
        FROM leave_policies lp
        LEFT JOIN departments d ON lp.department_id = d.id
        LEFT JOIN designations des ON lp.designation_id = des.id
        LEFT JOIN employees e ON lp.employee_id = e.id
-       WHERE lp.id = ?`,
+       WHERE lp.id = $1`,
       [req.params.id]
     );
 
@@ -220,12 +219,12 @@ export async function createPolicy(req: Request, res: Response) {
     if (scope_type === 'EMPLOYEE' && !empId) return errorResponse(res, 'Employee is required for Employee scope', 400);
 
     // Uniqueness check
-    const [dupCheck] = await db.query(
+    const dupCheck = await db.query(
       `SELECT id FROM leave_policies
-       WHERE scope_type = ? AND leave_year = ? AND is_active = 1
-         AND (department_id <=> ?)
-         AND (designation_id <=> ?)
-         AND (employee_id <=> ?)`,
+       WHERE scope_type = $1 AND leave_year = $2 AND is_active = 1
+         AND (department_id <=> $3)
+         AND (designation_id <=> $4)
+         AND (employee_id <=> $5)`,
       [scope_type, yr, deptId, desigId, empId]
     );
 
@@ -233,11 +232,11 @@ export async function createPolicy(req: Request, res: Response) {
       return errorResponse(res, `An active leave policy already exists for this exact scope configuration in year ${yr}.`, 400);
     }
 
-    const [result] = await db.query(
+    const result = await db.query(
       `INSERT INTO leave_policies
        (policy_name, scope_type, department_id, designation_id, employee_id, leave_year,
         casual_days, sick_days, earned_days, unpaid_days, description, is_active, created_by)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,1,?)`,
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,1,$12) RETURNING id`,
       [
         policy_name, scope_type, deptId, desigId, empId, yr,
         casual_days !== undefined ? parseFloat(casual_days) : 12,
@@ -250,9 +249,9 @@ export async function createPolicy(req: Request, res: Response) {
 
     // Sync affected employee leave balances
     await syncAllEmployeeBalances(yr);
-    await logAudit(req.user.id, 'CREATE', 'leave_policies', result.insertId, `Created leave policy '${policy_name}' for year ${yr}`, req.ip);
+    await logAudit(req.user.id, 'CREATE', 'leave_policies', result[0].id, `Created leave policy '${policy_name}' for year ${yr}`, req.ip);
 
-    return successResponse(res, { id: result.insertId }, 'Leave policy created and employee balances updated successfully', 201);
+    return successResponse(res, { id: result[0].id }, 'Leave policy created and employee balances updated successfully', 201);
   } catch (err) {
     console.error('Create policy error:', err);
     return errorResponse(res, 'Failed to create leave policy');
@@ -266,20 +265,20 @@ export async function updatePolicy(req: Request, res: Response) {
       policy_name, casual_days, sick_days, earned_days, unpaid_days, description, is_active
     } = req.body;
 
-    const [polRows] = await db.query('SELECT * FROM leave_policies WHERE id = ?', [id]);
+    const polRows = await db.query('SELECT * FROM leave_policies WHERE id = $1', [id]);
     if (polRows.length === 0) return errorResponse(res, 'Policy not found', 404);
 
     const pol = polRows[0];
     await db.query(
       `UPDATE leave_policies SET
-         policy_name = ?,
-         casual_days = ?,
-         sick_days = ?,
-         earned_days = ?,
-         unpaid_days = ?,
-         description = ?,
-         is_active = ?
-       WHERE id = ?`,
+         policy_name = $1,
+         casual_days = $2,
+         sick_days = $3,
+         earned_days = $4,
+         unpaid_days = $5,
+         description = $6,
+         is_active = $7
+       WHERE id = $8`,
       [
         policy_name || pol.policy_name,
         casual_days !== undefined ? parseFloat(casual_days) : pol.casual_days,
@@ -306,11 +305,11 @@ export async function updatePolicy(req: Request, res: Response) {
 export async function deletePolicy(req: Request, res: Response) {
   try {
     const { id } = req.params;
-    const [polRows] = await db.query('SELECT leave_year FROM leave_policies WHERE id = ?', [id]);
+    const polRows = await db.query('SELECT leave_year FROM leave_policies WHERE id = $1', [id]);
     if (polRows.length === 0) return errorResponse(res, 'Policy not found', 404);
 
     const yr = polRows[0].leave_year;
-    await db.query('DELETE FROM leave_policies WHERE id = ?', [id]);
+    await db.query('DELETE FROM leave_policies WHERE id = $1', [id]);
 
     // Recalculate balances using fallback policies
     await syncAllEmployeeBalances(yr);
@@ -325,24 +324,20 @@ export async function deletePolicy(req: Request, res: Response) {
 export async function previewPolicy(req: Request, res: Response) {
   try {
     const { scope_type, department_id, designation_id, employee_id } = req.body;
-    let where = 'e.status = "active"';
+    let where = "e.status = 'active'";
     const params = [];
 
     if (scope_type === 'DEPARTMENT' && department_id) {
-      where += ' AND e.department_id = ?';
-      params.push(department_id);
+      where += ` AND e.department_id = ${sqlArg(params, department_id)}`;
     } else if (scope_type === 'DESIGNATION' && designation_id) {
-      where += ' AND e.designation_id = ?';
-      params.push(designation_id);
+      where += ` AND e.designation_id = ${sqlArg(params, designation_id)}`;
     } else if (scope_type === 'DEPARTMENT_DESIGNATION' && department_id && designation_id) {
-      where += ' AND e.department_id = ? AND e.designation_id = ?';
-      params.push(department_id, designation_id);
+      where += ` AND e.department_id = ${sqlArg(params, department_id)} AND e.designation_id = ${sqlArg(params, designation_id)}`;
     } else if (scope_type === 'EMPLOYEE' && employee_id) {
-      where += ' AND e.id = ?';
-      params.push(employee_id);
+      where += ` AND e.id = ${sqlArg(params, employee_id)}`;
     }
 
-    const [rows] = await db.query(
+    const rows = await db.query(
       `SELECT e.id, e.employee_code, CONCAT(e.first_name, ' ', e.last_name) as name,
               d.name as department_name, des.name as designation_name
        FROM employees e
@@ -377,12 +372,12 @@ export async function getEmployeeCurrentPolicy(req: Request, res: Response) {
     const { employeeId } = req.params;
     const year = req.query.year ? parseInt(String(req.query.year ?? ''), 10) : new Date().getFullYear();
 
-    const [empRows] = await db.query(
+    const empRows = await db.query(
       `SELECT e.*, d.name as department_name, des.name as designation_name
        FROM employees e
        LEFT JOIN departments d ON e.department_id = d.id
        LEFT JOIN designations des ON e.designation_id = des.id
-       WHERE e.id = ?`,
+       WHERE e.id = $1`,
       [employeeId]
     );
 
@@ -393,8 +388,8 @@ export async function getEmployeeCurrentPolicy(req: Request, res: Response) {
 
     let designationPolicy = null;
     if (emp.designation_id) {
-      const [desigRows] = await db.query(
-        'SELECT * FROM leave_policies WHERE scope_type = "DESIGNATION" AND designation_id = ? AND leave_year = ? AND is_active = 1',
+      const desigRows = await db.query(
+        "SELECT * FROM leave_policies WHERE scope_type = 'DESIGNATION' AND designation_id = $1 AND leave_year = $2 AND is_active = 1",
         [emp.designation_id, year]
       );
       if (desigRows.length > 0) designationPolicy = desigRows[0];

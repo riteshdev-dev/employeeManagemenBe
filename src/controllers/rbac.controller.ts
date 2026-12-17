@@ -2,7 +2,7 @@ import type { Request, Response } from 'express';
 import { db } from '../config/db.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 import { PERMISSION_CATALOG } from '../constants/permissionCatalog.js';
-import { bumpPermissionCache, getPermissionsForRole, resolveUserRbac } from '../services/rbac.service.js';
+import { bumpPermissionCache, getPermissionsForRole, permissionJsonFromKeys, permissionKeysFromJson, resolveUserRbac } from '../services/rbac.service.js';
 
 function slugify(name: string): string {
   return name
@@ -23,7 +23,7 @@ async function auditPermissionChange(
   await db.query(
     `INSERT INTO permission_audit_logs
      (actor_user_id, target_role_id, previous_permissions, new_permissions, ip_address)
-     VALUES (?,?,?,?,?)`,
+     VALUES ($1,$2,$3,$4,$5) RETURNING id`,
     [
       actorUserId,
       targetRoleId,
@@ -82,7 +82,7 @@ export async function getPermissionCatalog(_req: Request, res: Response) {
 
 export async function listRoles(_req: Request, res: Response) {
   try {
-    const [rows] = await db.query(
+    const rows = await db.query(
       `SELECT r.*,
         (SELECT COUNT(*) FROM users u WHERE u.role_id = r.id OR (u.role_id IS NULL AND u.role = r.slug)) AS user_count
        FROM app_roles r
@@ -100,16 +100,16 @@ export async function createRole(req: Request, res: Response) {
     const { name, description } = req.body;
     if (!name?.trim()) return errorResponse(res, 'Role name is required', 400);
     let slug = slugify(name);
-    const [existing] = await db.query('SELECT id FROM app_roles WHERE slug = ?', [slug]);
+    const existing = await db.query('SELECT id FROM app_roles WHERE slug = $1', [slug]);
     if (existing.length) slug = `${slug}_${Date.now()}`;
 
-    const [result] = await db.query(
+    const result = await db.query(
       `INSERT INTO app_roles (slug, name, description, is_system, is_super_admin, is_active)
-       VALUES (?,?,?,0,0,1)`,
+       VALUES ($1,$2,$3,0,0,1) RETURNING id`,
       [slug, name.trim(), description || null]
     );
     bumpPermissionCache();
-    return successResponse(res, { id: result.insertId, slug }, 'Role created', 201);
+    return successResponse(res, { id: result[0].id, slug }, 'Role created', 201);
   } catch (err) {
     console.error(err);
     return errorResponse(res, 'Failed to create role');
@@ -120,7 +120,7 @@ export async function updateRole(req: Request, res: Response) {
   try {
     const id = Number(req.params.id);
     const { name, description } = req.body;
-    const [roles] = await db.query('SELECT * FROM app_roles WHERE id = ?', [id]);
+    const roles = await db.query('SELECT * FROM app_roles WHERE id = $1', [id]);
     const role = roles?.[0];
     if (!role) return errorResponse(res, 'Role not found', 404);
     if (role.is_super_admin) {
@@ -129,7 +129,7 @@ export async function updateRole(req: Request, res: Response) {
     if (!name?.trim()) return errorResponse(res, 'Role name is required', 400);
 
     await db.query(
-      'UPDATE app_roles SET name = ?, description = ? WHERE id = ?',
+      'UPDATE app_roles SET name = $1, description = $2 WHERE id = $3',
       [name.trim(), description || null, id]
     );
     return successResponse(res, null, 'Role updated');
@@ -142,14 +142,14 @@ export async function updateRole(req: Request, res: Response) {
 export async function toggleRole(req: Request, res: Response) {
   try {
     const id = Number(req.params.id);
-    const [roles] = await db.query('SELECT * FROM app_roles WHERE id = ?', [id]);
+    const roles = await db.query('SELECT * FROM app_roles WHERE id = $1', [id]);
     const role = roles?.[0];
     if (!role) return errorResponse(res, 'Role not found', 404);
     if (role.is_super_admin) {
       return errorResponse(res, 'Super Admin role cannot be deactivated', 403);
     }
     const newStatus = role.is_active ? 0 : 1;
-    await db.query('UPDATE app_roles SET is_active = ? WHERE id = ?', [newStatus, id]);
+    await db.query('UPDATE app_roles SET is_active = $1 WHERE id = $2', [newStatus, id]);
     bumpPermissionCache();
     return successResponse(res, { is_active: newStatus }, `Role ${newStatus ? 'activated' : 'deactivated'}`);
   } catch (err) {
@@ -161,21 +161,20 @@ export async function toggleRole(req: Request, res: Response) {
 export async function deleteRole(req: Request, res: Response) {
   try {
     const id = Number(req.params.id);
-    const [roles] = await db.query('SELECT * FROM app_roles WHERE id = ?', [id]);
+    const roles = await db.query('SELECT * FROM app_roles WHERE id = $1', [id]);
     const role = roles?.[0];
     if (!role) return errorResponse(res, 'Role not found', 404);
     if (role.is_super_admin || role.is_system) {
       return errorResponse(res, 'This role cannot be deleted', 403);
     }
-    const [users] = await db.query(
-      'SELECT COUNT(*) AS c FROM users WHERE role_id = ? OR (role_id IS NULL AND role = ?)',
+    const users = await db.query(
+      'SELECT COUNT(*) AS c FROM users WHERE role_id = $1 OR (role_id IS NULL AND role = $2)',
       [id, role.slug]
     );
     if (users[0]?.c > 0) {
       return errorResponse(res, 'Role is assigned to users and cannot be deleted', 400);
     }
-    await db.query('DELETE FROM role_permissions WHERE role_id = ?', [id]);
-    await db.query('DELETE FROM app_roles WHERE id = ?', [id]);
+    await db.query('DELETE FROM app_roles WHERE id = $1', [id]);
     bumpPermissionCache();
     return successResponse(res, null, 'Role deleted');
   } catch (err) {
@@ -186,7 +185,7 @@ export async function deleteRole(req: Request, res: Response) {
 
 export async function listUsersForRoleAssign(_req: Request, res: Response) {
   try {
-    const [rows] = await db.query(
+    const rows = await db.query(
       `SELECT u.id, u.name, u.email, u.role AS legacy_role, u.role_id,
               COALESCE(r.slug, u.role) AS role_slug,
               COALESCE(r.name, u.role) AS role_name
@@ -214,7 +213,7 @@ export async function assignUserRole(req: Request, res: Response) {
       return errorResponse(res, 'You cannot change your own role', 403);
     }
 
-    const [roles] = await db.query('SELECT * FROM app_roles WHERE id = ? AND is_active = 1', [roleId]);
+    const roles = await db.query('SELECT * FROM app_roles WHERE id = $1 AND is_active = 1', [roleId]);
     const role = roles?.[0];
     if (!role) return errorResponse(res, 'Role not found or inactive', 404);
     if (role.is_super_admin && !req.user!.isSuperAdmin) {
@@ -222,7 +221,7 @@ export async function assignUserRole(req: Request, res: Response) {
     }
 
     await db.query(
-      'UPDATE users SET role_id = ?, role = ? WHERE id = ?',
+      'UPDATE users SET role_id = $1, role = $2 WHERE id = $3',
       [roleId, role.slug, userId]
     );
     bumpPermissionCache();
@@ -236,20 +235,10 @@ export async function assignUserRole(req: Request, res: Response) {
 export async function getRolePermissions(req: Request, res: Response) {
   try {
     const roleId = Number(req.params.id);
-    const [roles] = await db.query('SELECT * FROM app_roles WHERE id = ?', [roleId]);
+    const roles = await db.query('SELECT * FROM app_roles WHERE id = $1', [roleId]);
     if (!roles?.length) return errorResponse(res, 'Role not found', 404);
 
-    const [rows] = await db.query(
-      `SELECT m.module_key, p.action_key
-       FROM role_permissions rp
-       JOIN app_permissions p ON p.id = rp.permission_id
-       JOIN app_modules m ON m.module_key = p.module_key
-       WHERE rp.role_id = ?`,
-      [roleId]
-    );
-    const granted = (rows || []).map((r: { module_key: string; action_key: string }) =>
-      `${r.module_key}.${r.action_key}`
-    );
+    const granted = permissionKeysFromJson(roles[0].permissions);
     return successResponse(res, { role: roles[0], permissions: granted });
   } catch (err) {
     console.error(err);
@@ -265,7 +254,7 @@ export async function saveRolePermissions(req: Request, res: Response) {
       return errorResponse(res, 'permissions array is required', 400);
     }
 
-    const [roles] = await db.query('SELECT * FROM app_roles WHERE id = ?', [roleId]);
+    const roles = await db.query('SELECT * FROM app_roles WHERE id = $1', [roleId]);
     const role = roles?.[0];
     if (!role) return errorResponse(res, 'Role not found', 404);
     if (role.is_super_admin) {
@@ -277,16 +266,7 @@ export async function saveRolePermissions(req: Request, res: Response) {
       return errorResponse(res, 'You cannot modify permissions of your own role', 403);
     }
 
-    const [existingRows] = await db.query(
-      `SELECT m.module_key, p.action_key FROM role_permissions rp
-       JOIN app_permissions p ON p.id = rp.permission_id
-       JOIN app_modules m ON m.module_key = p.module_key
-       WHERE rp.role_id = ?`,
-      [roleId]
-    );
-    const previous = (existingRows || []).map(
-      (r: { module_key: string; action_key: string }) => `${r.module_key}.${r.action_key}`
-    );
+    const previous = permissionKeysFromJson(role.permissions);
 
     const validKeys = new Set<string>();
     for (const mod of PERMISSION_CATALOG) {
@@ -296,27 +276,10 @@ export async function saveRolePermissions(req: Request, res: Response) {
     }
     const normalized = [...new Set(permissions.filter((p) => validKeys.has(p)))];
 
-    const conn = await db.getConnection();
-    try {
-      await conn.query('DELETE FROM role_permissions WHERE role_id = ?', [roleId]);
-      if (normalized.length) {
-        const placeholders = normalized.map(() => '?').join(',');
-        const [permRows] = await conn.query(
-          `SELECT id, CONCAT(module_key, '.', action_key) AS perm_key
-           FROM app_permissions
-           WHERE CONCAT(module_key, '.', action_key) IN (${placeholders})`,
-          normalized
-        );
-        for (const pr of permRows || []) {
-          await conn.query(
-            'INSERT INTO role_permissions (role_id, permission_id) VALUES (?,?)',
-            [roleId, pr.id]
-          );
-        }
-      }
-    } finally {
-      conn.release();
-    }
+    await db.query(
+      'UPDATE app_roles SET permissions = $1::jsonb, updated_at = CURRENT_TIMESTAMP WHERE id = $2',
+      [JSON.stringify(permissionJsonFromKeys(normalized)), roleId]
+    );
 
     await auditPermissionChange(
       req.user!.id,
