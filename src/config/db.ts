@@ -2,10 +2,15 @@ import mysql from 'mysql2/promise';
 import 'dotenv/config';
 
 /** Loose mysql2 pool typing so controllers can use rows like the original JS. */
+export interface AppConn {
+  query: (sql: string, values?: unknown) => Promise<[any, any]>;
+  release: () => void;
+}
+
 export interface AppDb {
   query: (sql: string, values?: unknown) => Promise<[any, any]>;
   execute: (sql: string, values?: unknown) => Promise<[any, any]>;
-  getConnection: () => Promise<{ release: () => void }>;
+  getConnection: () => Promise<AppConn>;
 }
 
 export let db: AppDb;

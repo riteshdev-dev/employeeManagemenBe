@@ -2,8 +2,6 @@ import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
-import type { Request } from 'express';
-
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
@@ -19,11 +17,7 @@ const storage = multer.diskStorage({
   }
 });
 
-const fileFilter = (
-  _req: Request,
-  file: Express.Multer.File,
-  cb: multer.FileFilterCallback
-) => {
+const fileFilter: multer.Options['fileFilter'] = (_req, file, cb) => {
   const allowed = ['image/jpeg', 'image/png', 'image/webp', 'image/jpg'];
   if (allowed.includes(file.mimetype)) cb(null, true);
   else cb(new Error('Only image files (jpeg, png, webp) are allowed'));
