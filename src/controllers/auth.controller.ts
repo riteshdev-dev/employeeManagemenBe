@@ -21,8 +21,8 @@ export async function register(req: Request, res: Response) {
     }
 
     // Check existing email
-    const [existingUser] = await db.query(
-      'SELECT id FROM users WHERE email = ?',
+    const existingUser = await db.query(
+      'SELECT id FROM users WHERE email = $1',
       [email]
     );
 
@@ -37,30 +37,30 @@ export async function register(req: Request, res: Response) {
     const userRole = ['admin', 'hr', 'manager', 'employee'].includes(role) ? role : 'admin'; // Default admin for self-registered users if not specified
 
     // Save user
-    const [result] = await db.query(
+    const result = await db.query(
       `INSERT INTO users (name, email, password, role, is_active)
-       VALUES (?, ?, ?, ?, 1)`,
+       VALUES ($1, $2, $3, $4, 1) RETURNING id`,
       [name, email, hashedPassword, userRole]
     );
-    const userId = result.insertId;
+    const userId = result[0].id;
 
     // Auto-create employee record if email not in employees table
-    const [existingEmp] = await db.query('SELECT id FROM employees WHERE email = ?', [email]);
+    const existingEmp = await db.query('SELECT id FROM employees WHERE email = $1', [email]);
     if (existingEmp.length === 0) {
       const nameParts = name.trim().split(' ');
       const firstName = nameParts[0] || 'User';
       const lastName = nameParts.slice(1).join(' ') || 'Employee';
 
-      const [[{ maxCode }]] = await db.query(`SELECT MAX(CAST(SUBSTRING(employee_code, 4) AS UNSIGNED)) as maxCode FROM employees WHERE employee_code LIKE 'EMP%'`);
+      const [{ maxCode }] = await db.query(`SELECT MAX(CAST(SUBSTRING(employee_code FROM 4) AS INTEGER)) as maxCode FROM employees WHERE employee_code LIKE 'EMP%'`);
       const empCode = `EMP${String((maxCode || 0) + 1).padStart(3, '0')}`;
 
       await db.query(
         `INSERT INTO employees (user_id, employee_code, first_name, last_name, email, status, joining_date)
-         VALUES (?, ?, ?, ?, ?, 'active', CURDATE())`,
+         VALUES ($1, $2, $3, $4, $5, 'active', CURRENT_DATE) RETURNING id`,
         [userId, empCode, firstName, lastName, email]
       );
     } else {
-      await db.query('UPDATE employees SET user_id = ? WHERE email = ?', [userId, email]);
+      await db.query('UPDATE employees SET user_id = $1 WHERE email = $2', [userId, email]);
     }
 
     // Also update existing user if registering with user email
@@ -87,7 +87,7 @@ export async function login(req: Request, res: Response) {
       });
     }
 
-    const [users] = await db.query(
+    const users = await db.query(
       `SELECT u.id, u.name, u.email, u.password, u.role, u.role_id, u.is_active,
               r.slug AS role_slug, r.id AS resolved_role_id, r.is_super_admin
        FROM users u
@@ -95,7 +95,7 @@ export async function login(req: Request, res: Response) {
          u.role_id,
          (SELECT id FROM app_roles ar WHERE ar.slug = u.role LIMIT 1)
        )
-       WHERE u.email = ?`,
+       WHERE u.email = $1`,
       [email]
     );
 
@@ -131,7 +131,7 @@ export async function login(req: Request, res: Response) {
     const isSuperAdmin = !!user.is_super_admin;
 
     if (roleId && !user.role_id) {
-      await db.query('UPDATE users SET role_id = ?, role = ? WHERE id = ?', [roleId, roleSlug, user.id]);
+      await db.query('UPDATE users SET role_id = $1, role = $2 WHERE id = $3', [roleId, roleSlug, user.id]);
     }
 
     const token = generateToken({
@@ -166,7 +166,7 @@ export async function login(req: Request, res: Response) {
 
 export async function getManagers(req: Request, res: Response) {
   try {
-    const [rows] = await db.query(
+    const rows = await db.query(
       `SELECT e.id, e.user_id, CONCAT(e.first_name, ' ', e.last_name) as name, e.email, u.role
        FROM employees e
        JOIN users u ON e.user_id = u.id

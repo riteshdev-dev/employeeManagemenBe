@@ -1,5 +1,5 @@
 import type { Request, Response } from 'express';
-import { db } from '../config/db.js';
+import { db, sqlArg } from '../config/db.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 
 export async function getEmployeeReport(req: Request, res: Response) {
@@ -7,12 +7,12 @@ export async function getEmployeeReport(req: Request, res: Response) {
     const { department_id, designation_id, status, employment_type } = req.query;
     let where = '1=1';
     const params = [];
-    if (department_id) { where += ' AND e.department_id = ?'; params.push(department_id); }
-    if (designation_id) { where += ' AND e.designation_id = ?'; params.push(designation_id); }
-    if (status) { where += ' AND e.status = ?'; params.push(status); }
-    if (employment_type) { where += ' AND e.employment_type = ?'; params.push(employment_type); }
+    if (department_id) { where += ` AND e.department_id = ${sqlArg(params, department_id)}`; }
+    if (designation_id) { where += ` AND e.designation_id = ${sqlArg(params, designation_id)}`; }
+    if (status) { where += ` AND e.status = ${sqlArg(params, status)}`; }
+    if (employment_type) { where += ` AND e.employment_type = ${sqlArg(params, employment_type)}`; }
 
-    const [rows] = await db.query(
+    const rows = await db.query(
       `SELECT e.employee_code, CONCAT(e.first_name,' ',e.last_name) as name, e.email, e.phone,
               d.name as department, des.name as designation, e.joining_date, e.employment_type, e.status, e.salary
        FROM employees e
@@ -33,13 +33,13 @@ export async function getAttendanceReport(req: Request, res: Response) {
     const { from_date, to_date, employee_id, department_id, status } = req.query;
     let where = '1=1';
     const params = [];
-    if (from_date) { where += ' AND a.date >= ?'; params.push(from_date); }
-    if (to_date) { where += ' AND a.date <= ?'; params.push(to_date); }
-    if (employee_id) { where += ' AND a.employee_id = ?'; params.push(employee_id); }
-    if (department_id) { where += ' AND e.department_id = ?'; params.push(department_id); }
-    if (status) { where += ' AND a.status = ?'; params.push(status); }
+    if (from_date) { where += ` AND a.date >= ${sqlArg(params, from_date)}`; }
+    if (to_date) { where += ` AND a.date <= ${sqlArg(params, to_date)}`; }
+    if (employee_id) { where += ` AND a.employee_id = ${sqlArg(params, employee_id)}`; }
+    if (department_id) { where += ` AND e.department_id = ${sqlArg(params, department_id)}`; }
+    if (status) { where += ` AND a.status = ${sqlArg(params, status)}`; }
 
-    const [rows] = await db.query(
+    const rows = await db.query(
       `SELECT a.date, e.employee_code, CONCAT(e.first_name,' ',e.last_name) as employee_name,
               d.name as department, a.check_in, a.check_out, a.working_hours, a.status, a.remarks
        FROM attendance a
@@ -60,14 +60,14 @@ export async function getLeaveReport(req: Request, res: Response) {
     const { from_date, to_date, employee_id, department_id, status, leave_type_id } = req.query;
     let where = '1=1';
     const params = [];
-    if (from_date) { where += ' AND lr.start_date >= ?'; params.push(from_date); }
-    if (to_date) { where += ' AND lr.end_date <= ?'; params.push(to_date); }
-    if (employee_id) { where += ' AND lr.employee_id = ?'; params.push(employee_id); }
-    if (department_id) { where += ' AND e.department_id = ?'; params.push(department_id); }
-    if (status) { where += ' AND lr.status = ?'; params.push(status); }
-    if (leave_type_id) { where += ' AND lr.leave_type_id = ?'; params.push(leave_type_id); }
+    if (from_date) { where += ` AND lr.start_date >= ${sqlArg(params, from_date)}`; }
+    if (to_date) { where += ` AND lr.end_date <= ${sqlArg(params, to_date)}`; }
+    if (employee_id) { where += ` AND lr.employee_id = ${sqlArg(params, employee_id)}`; }
+    if (department_id) { where += ` AND e.department_id = ${sqlArg(params, department_id)}`; }
+    if (status) { where += ` AND lr.status = ${sqlArg(params, status)}`; }
+    if (leave_type_id) { where += ` AND lr.leave_type_id = ${sqlArg(params, leave_type_id)}`; }
 
-    const [rows] = await db.query(
+    const rows = await db.query(
       `SELECT e.employee_code, CONCAT(e.first_name,' ',e.last_name) as employee_name,
               d.name as department, lt.name as leave_type, lr.start_date, lr.end_date,
               lr.days, lr.status, lr.reason, lr.created_at
@@ -90,13 +90,13 @@ export async function getPayrollReport(req: Request, res: Response) {
     const { month, year, employee_id, department_id, status } = req.query;
     let where = '1=1';
     const params = [];
-    if (month) { where += ' AND p.month = ?'; params.push(month); }
-    if (year) { where += ' AND p.year = ?'; params.push(year); }
-    if (employee_id) { where += ' AND p.employee_id = ?'; params.push(employee_id); }
-    if (department_id) { where += ' AND e.department_id = ?'; params.push(department_id); }
-    if (status) { where += ' AND p.status = ?'; params.push(status); }
+    if (month) { where += ` AND p.month = ${sqlArg(params, month)}`; }
+    if (year) { where += ` AND p.year = ${sqlArg(params, year)}`; }
+    if (employee_id) { where += ` AND p.employee_id = ${sqlArg(params, employee_id)}`; }
+    if (department_id) { where += ` AND e.department_id = ${sqlArg(params, department_id)}`; }
+    if (status) { where += ` AND p.status = ${sqlArg(params, status)}`; }
 
-    const [rows] = await db.query(
+    const rows = await db.query(
       `SELECT e.employee_code, CONCAT(e.first_name,' ',e.last_name) as employee_name,
               d.name as department, p.month, p.year, p.basic, p.hra, p.allowances, p.bonus,
               p.gross_salary, p.tax, p.deductions, p.net_salary, p.status, p.paid_on

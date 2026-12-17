@@ -10,7 +10,7 @@ export const logAudit = async (
 ): Promise<void> => {
   try {
     await db.query(
-      `INSERT INTO audit_logs (user_id, action, module, record_id, description, ip_address) VALUES (?,?,?,?,?,?)`,
+      `INSERT INTO audit_logs (user_id, action, module, record_id, description, ip_address) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
       [userId, action, module, recordId || null, description, ip]
     );
   } catch {

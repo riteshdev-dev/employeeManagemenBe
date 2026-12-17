@@ -9,7 +9,7 @@ export const createNotification = async (
 ): Promise<void> => {
   try {
     await db.query(
-      `INSERT INTO notifications (user_id, title, message, type, reference_id) VALUES (?,?,?,?,?)`,
+      `INSERT INTO notifications (user_id, title, message, type, reference_id) VALUES ($1,$2,$3,$4,$5) RETURNING id`,
       [userId, title, message, type, referenceId]
     );
   } catch {

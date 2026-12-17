@@ -16,7 +16,7 @@ export function bumpPermissionCache(): void {
 }
 
 export async function resolveUserRbac(userId: number, legacyRole?: string): Promise<ResolvedUserRbac> {
-  const [rows] = await db.query(
+  const rows = await db.query(
     `SELECT u.role AS legacy_role, u.role_id,
             r.id AS rid, r.slug, r.is_super_admin, r.is_active AS role_active
      FROM users u
@@ -24,7 +24,7 @@ export async function resolveUserRbac(userId: number, legacyRole?: string): Prom
        u.role_id,
        (SELECT id FROM app_roles WHERE slug = u.role LIMIT 1)
      )
-     WHERE u.id = ?`,
+     WHERE u.id = $1`,
     [userId]
   );
   const row = rows?.[0];
@@ -45,23 +45,33 @@ export async function resolveUserRbac(userId: number, legacyRole?: string): Prom
   };
 }
 
+export function permissionKeysFromJson(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const keys: string[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== 'object') continue;
+    const row = item as { module_key?: string; action_key?: string };
+    if (row.module_key && row.action_key) keys.push(`${row.module_key}.${row.action_key}`);
+  }
+  return keys;
+}
+
+export function permissionJsonFromKeys(keys: string[]): { module_key: string; action_key: string }[] {
+  return keys.map((key) => {
+    const dot = key.indexOf('.');
+    return { module_key: key.slice(0, dot), action_key: key.slice(dot + 1) };
+  });
+}
+
 export async function getPermissionsForRole(roleId: number): Promise<Set<string>> {
   if (rolePermissionCache.has(roleId)) {
     return rolePermissionCache.get(roleId)!;
   }
-  const [rows] = await db.query(
-    `SELECT m.module_key, p.action_key
-     FROM role_permissions rp
-     JOIN app_permissions p ON p.id = rp.permission_id
-     JOIN app_modules m ON m.module_key = p.module_key
-     JOIN app_roles r ON r.id = rp.role_id AND r.is_active = 1
-     WHERE rp.role_id = ?`,
+  const rows = await db.query(
+    'SELECT permissions FROM app_roles WHERE id = $1 AND is_active = 1',
     [roleId]
   );
-  const set = new Set<string>();
-  for (const row of rows || []) {
-    set.add(`${row.module_key}.${row.action_key}`);
-  }
+  const set = new Set(permissionKeysFromJson(rows[0]?.permissions));
   rolePermissionCache.set(roleId, set);
   return set;
 }
