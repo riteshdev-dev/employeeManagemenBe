@@ -1,14 +1,10 @@
 // @ts-nocheck — diagnostic script
 import mysql from 'mysql2/promise';
 import 'dotenv/config';
+import { mysqlConnectionOptions } from './db.js';
 
 async function testDeptPolicies() {
-  const conn = await mysql.createConnection({
-    host: process.env.DB_HOST || 'localhost',
-    user: process.env.DB_USER || 'root',
-    password: process.env.DB_PASSWORD || '',
-    database: process.env.DB_NAME || 'employedb'
-  });
+  const conn = await mysql.createConnection(mysqlConnectionOptions());
 
   console.log('--- TEST 1: Check department_leave_policies table contents ---');
   const [policies] = await conn.query(

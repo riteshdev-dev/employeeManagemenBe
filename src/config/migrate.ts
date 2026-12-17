@@ -2,18 +2,12 @@
 import mysql from 'mysql2/promise';
 import bcrypt from 'bcrypt';
 import 'dotenv/config';
+import { mysqlConnectionOptions } from './db.js';
 
 async function migrate() {
   let conn: mysql.Connection | undefined;
   try {
-    conn = await mysql.createConnection({
-      host: process.env.DB_HOST,
-      port: process.env.DB_PORT,
-      user: process.env.DB_USER,
-      password: process.env.DB_PASSWORD,
-      database: process.env.DB_NAME,
-      multipleStatements: true
-    });
+    conn = await mysql.createConnection(mysqlConnectionOptions({ multipleStatements: true }));
 
     console.log('Connected to database. Running migrations...');
 
