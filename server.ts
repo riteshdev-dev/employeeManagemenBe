@@ -37,8 +37,7 @@ app.use(cors({
   origin: [
     'http://localhost:4200',
     'http://localhost:4000',
-    'https://employeemanagemenfe.onrender.com',
-     process.env.FRONTEND_URL
+     process.env.FRONTEND_URL || ''
   ],
   credentials: true
 }));
