@@ -34,33 +34,42 @@ export async function register(req: Request, res: Response) {
 
     // Hash password
     const hashedPassword = await bcrypt.hash(password, 10);
-    const userRole = ['admin', 'hr', 'manager', 'employee'].includes(role) ? role : 'admin'; // Default admin for self-registered users if not specified
+    const userRole = ['admin', 'hr', 'manager', 'employee'].includes(role) ? role : 'admin';
 
-    // Save user
-    const result = await db.query(
-      `INSERT INTO users (name, email, password, role, is_active)
-       VALUES ($1, $2, $3, $4, 1) RETURNING id`,
-      [name, email, hashedPassword, userRole]
-    );
-    const userId = result[0].id;
-
-    // Auto-create employee record if email not in employees table
-    const existingEmp = await db.query('SELECT id FROM employees WHERE email = $1', [email]);
-    if (existingEmp.length === 0) {
-      const nameParts = name.trim().split(' ');
-      const firstName = nameParts[0] || 'User';
-      const lastName = nameParts.slice(1).join(' ') || 'Employee';
-
-      const [{ maxCode }] = await db.query(`SELECT MAX(CAST(SUBSTRING(employee_code FROM 4) AS INTEGER)) as maxCode FROM employees WHERE employee_code LIKE 'EMP%'`);
-      const empCode = `EMP${String((maxCode || 0) + 1).padStart(3, '0')}`;
-
-      await db.query(
-        `INSERT INTO employees (user_id, employee_code, first_name, last_name, email, status, joining_date)
-         VALUES ($1, $2, $3, $4, $5, 'active', CURRENT_DATE) RETURNING id`,
-        [userId, empCode, firstName, lastName, email]
+    const conn = await db.getConnection();
+    let userId = 0;
+    try {
+      await conn.query('BEGIN');
+      const result = await conn.query(
+        `INSERT INTO users (name, email, password, role, role_id, is_active)
+         VALUES ($1, $2, $3, $4::varchar, (SELECT id FROM app_roles WHERE slug = $4::varchar), 1) RETURNING id`,
+        [name, email, hashedPassword, userRole]
       );
-    } else {
-      await db.query('UPDATE employees SET user_id = $1 WHERE email = $2', [userId, email]);
+      userId = result[0].id;
+
+      const existingEmp = await conn.query('SELECT id FROM employees WHERE email = $1', [email]);
+      if (existingEmp.length === 0) {
+        const nameParts = name.trim().split(' ');
+        const firstName = nameParts[0] || 'User';
+        const lastName = nameParts.slice(1).join(' ') || 'Employee';
+
+        const [{ maxCode }] = await conn.query(`SELECT MAX(CAST(SUBSTRING(employee_code FROM 4) AS INTEGER)) AS "maxCode" FROM employees WHERE employee_code LIKE 'EMP%'`);
+        const empCode = `EMP${String((Number(maxCode) || 0) + 1).padStart(3, '0')}`;
+
+        await conn.query(
+          `INSERT INTO employees (user_id, employee_code, first_name, last_name, email, status, joining_date)
+           VALUES ($1, $2, $3, $4, $5, 'active', CURRENT_DATE) RETURNING id`,
+          [userId, empCode, firstName, lastName, email]
+        );
+      } else {
+        await conn.query('UPDATE employees SET user_id = $1 WHERE email = $2', [userId, email]);
+      }
+      await conn.query('COMMIT');
+    } catch (error) {
+      await conn.query('ROLLBACK');
+      throw error;
+    } finally {
+      conn.release();
     }
 
     // Also update existing user if registering with user email

@@ -150,7 +150,7 @@ export async function createEmployee(req: Request, res: Response) {
     }
 
     // Generate employee code
-    const [{ maxCode }] = await db.query(`SELECT MAX(CAST(SUBSTRING(employee_code FROM 4) AS INTEGER)) as maxCode FROM employees WHERE employee_code LIKE 'EMP%'`);
+    const [{ maxCode }] = await db.query(`SELECT MAX(CAST(SUBSTRING(employee_code FROM 4) AS INTEGER)) AS "maxCode" FROM employees WHERE employee_code LIKE 'EMP%'`);
     const empCode = `EMP${String((maxCode || 0) + 1).padStart(3, '0')}`;
 
     // Create user account
