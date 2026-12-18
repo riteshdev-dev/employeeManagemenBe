@@ -79,13 +79,13 @@ export async function getAllLeaveBalances(req: Request, res: Response) {
     }
 
     const empIds = employees.map(e => e.employee_id);
-    const placeholders = empIds.map((_, i) => `${i + 1}`).join(',');
+    const placeholders = empIds.map((_, i) => `$${i + 1}`).join(',');
 
     const balances = await db.query(
       `SELECT lb.*, lt.name as leave_type_name
        FROM leave_balances lb
        JOIN leave_types lt ON lb.leave_type_id = lt.id
-       WHERE lb.employee_id IN (${placeholders}) AND lb.year = $1
+       WHERE lb.employee_id IN (${placeholders}) AND lb.year = $${empIds.length + 1}
        ORDER BY lt.id ASC`,
       [...empIds, year]
     );
@@ -288,7 +288,7 @@ export async function getLeaves(req: Request, res: Response) {
        LEFT JOIN departments d ON e.department_id = d.id
        LEFT JOIN users u ON lr.approved_by = u.id
        WHERE ${where}
-       ORDER BY lr.created_at DESC LIMIT ${params.length + 1} OFFSET ${params.length + 2}`,
+       ORDER BY lr.created_at DESC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
       [...params, limit, offset]
     );
 

@@ -12,12 +12,12 @@ export async function getDesignations(req: Request, res: Response) {
     if (status) { where += ` AND des.status = ${sqlArg(params, status)}`; }
 
     const rows = await db.query(
-      `SELECT des.*, d.name as department_name, COUNT(e.id) as employee_count
+      `SELECT des.*, d.name as department_name,
+              (SELECT COUNT(*) FROM employees e WHERE e.designation_id = des.id AND e.status = 'active') AS employee_count
        FROM designations des
        LEFT JOIN departments d ON des.department_id = d.id
-       LEFT JOIN employees e ON des.id = e.designation_id AND e.status = 'active'
        WHERE ${where}
-       GROUP BY des.id ORDER BY des.name ASC`,
+       ORDER BY des.name ASC`,
       params
     );
     return successResponse(res, rows);

@@ -6,11 +6,10 @@ import { logAudit } from '../utils/audit.js';
 export async function getDepartments(req: Request, res: Response) {
   try {
     const rows = await db.query(
-      `SELECT d.*, u.name as head_name, COUNT(e.id) as employee_count
+      `SELECT d.*, u.name as head_name,
+              (SELECT COUNT(*) FROM employees e WHERE e.department_id = d.id AND e.status = 'active') AS employee_count
        FROM departments d
        LEFT JOIN users u ON d.head_id = u.id
-       LEFT JOIN employees e ON d.id = e.department_id AND e.status = 'active'
-       GROUP BY d.id
        ORDER BY d.name ASC`
     );
     return successResponse(res, rows);
