@@ -11,20 +11,20 @@ export async function getAdminDashboard(req: Request, res: Response) {
     // 1. Employee stats
     const [empStats] = await db.query(
       `SELECT
-        COUNT(*) as totalEmployees,
-        COALESCE(SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END), 0) as activeEmployees,
-        COALESCE(SUM(CASE WHEN status = 'inactive' THEN 1 ELSE 0 END), 0) as inactiveEmployees,
-        COALESCE(SUM(CASE WHEN EXTRACT(MONTH FROM joining_date)::int = $1 AND EXTRACT(YEAR FROM joining_date)::int = $2 THEN 1 ELSE 0 END), 0) as newJoinersThisMonth
+        COUNT(*) as "totalEmployees",
+        COALESCE(SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END), 0) as "activeEmployees",
+        COALESCE(SUM(CASE WHEN status = 'inactive' THEN 1 ELSE 0 END), 0) as "inactiveEmployees",
+        COALESCE(SUM(CASE WHEN EXTRACT(MONTH FROM joining_date)::int = $1 AND EXTRACT(YEAR FROM joining_date)::int = $2 THEN 1 ELSE 0 END), 0) as "newJoinersThisMonth"
        FROM employees`,
       [currentMonth, currentYear]
     );
 
     // 2. Departments count
-    const [deptRes] = await db.query(`SELECT COUNT(*) as totalDepartments FROM departments WHERE status = 'active'`);
+    const [deptRes] = await db.query(`SELECT COUNT(*) as "totalDepartments" FROM departments WHERE status = 'active'`);
     const totalDepartments = deptRes?.totalDepartments || 0;
 
     // 3. Managers count
-    const [mgrRes] = await db.query(`SELECT COUNT(*) as totalManagers FROM users WHERE role = 'manager' AND is_active = 1`);
+    const [mgrRes] = await db.query(`SELECT COUNT(*) as "totalManagers" FROM users WHERE role = 'manager' AND is_active = 1`);
     const totalManagers = mgrRes?.totalManagers || 0;
 
     // 4. Attendance Stats for Today
@@ -34,14 +34,14 @@ export async function getAdminDashboard(req: Request, res: Response) {
         COALESCE(SUM(CASE WHEN status = 'absent' THEN 1 ELSE 0 END), 0) as absent,
         COALESCE(SUM(CASE WHEN status = 'late' THEN 1 ELSE 0 END), 0) as late,
         COALESCE(SUM(CASE WHEN status = 'leave' THEN 1 ELSE 0 END), 0) as "leave",
-        COALESCE(SUM(CASE WHEN status = 'half_day' THEN 1 ELSE 0 END), 0) as halfDay
+        COALESCE(SUM(CASE WHEN status = 'half_day' THEN 1 ELSE 0 END), 0) as "halfDay"
        FROM attendance WHERE date = $1`,
       [today]
     );
 
     // On leave today
     const [leaveRes] = await db.query(
-      `SELECT COUNT(DISTINCT employee_id) as onLeave FROM leave_requests
+      `SELECT COUNT(DISTINCT employee_id) as "onLeave" FROM leave_requests
        WHERE status = 'approved' AND start_date <= $1 AND end_date >= $2`, [today, today]
     );
     const onLeaveToday = leaveRes?.onLeave || 0;
@@ -53,7 +53,7 @@ export async function getAdminDashboard(req: Request, res: Response) {
 
     // 5. Leave stats & Type breakdown
     const [pendingLeaveRes] = await db.query(
-      `SELECT COUNT(*) as pendingLeaveRequests FROM leave_requests WHERE status = 'pending'`
+      `SELECT COUNT(*) as "pendingLeaveRequests" FROM leave_requests WHERE status = 'pending'`
     );
     const pendingLeaveRequests = pendingLeaveRes?.pendingLeaveRequests || 0;
 
@@ -93,16 +93,16 @@ export async function getAdminDashboard(req: Request, res: Response) {
     const prevYear = currentMonth === 1 ? currentYear - 1 : currentYear;
 
     const [currentPayrollRes] = await db.query(
-      `SELECT COALESCE(SUM(net_salary), 0) as totalMonthlyPayroll,
-              COALESCE(SUM(CASE WHEN status = 'paid' THEN 1 ELSE 0 END), 0) as paidCount,
-              COALESCE(SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END), 0) as pendingCount,
-              COALESCE(SUM(CASE WHEN status = 'pending' THEN net_salary ELSE 0 END), 0) as pendingAmount
+      `SELECT COALESCE(SUM(net_salary), 0) as "totalMonthlyPayroll",
+              COALESCE(SUM(CASE WHEN status = 'paid' THEN 1 ELSE 0 END), 0) as "paidCount",
+              COALESCE(SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END), 0) as "pendingCount",
+              COALESCE(SUM(CASE WHEN status = 'pending' THEN net_salary ELSE 0 END), 0) as "pendingAmount"
        FROM payroll WHERE month = $1 AND year = $2 AND status != 'draft'`,
       [currentMonth, currentYear]
     );
 
     const [prevPayrollRes] = await db.query(
-      `SELECT COALESCE(SUM(net_salary), 0) as prevMonthlyPayroll
+      `SELECT COALESCE(SUM(net_salary), 0) as "prevMonthlyPayroll"
        FROM payroll WHERE month = $1 AND year = $2 AND status != 'draft'`,
       [prevMonth, prevYear]
     );
@@ -153,7 +153,7 @@ export async function getAdminDashboard(req: Request, res: Response) {
 
     // 10. Performance avg rating
     const [perfStats] = await db.query(
-      `SELECT AVG(overall_rating) as avgRating FROM performance_reviews`
+      `SELECT AVG(overall_rating) as "avgRating" FROM performance_reviews`
     );
 
     // 11. Upcoming holidays
@@ -264,9 +264,9 @@ export async function getHRDashboard(req: Request, res: Response) {
 
     const [empStats] = await db.query(
       `SELECT
-        COUNT(*) as totalEmployees,
-        COALESCE(SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END), 0) as activeEmployees,
-        COALESCE(SUM(CASE WHEN created_at >= (CURRENT_DATE - INTERVAL '30 days') THEN 1 ELSE 0 END), 0) as newEmployees
+        COUNT(*) as "totalEmployees",
+        COALESCE(SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END), 0) as "activeEmployees",
+        COALESCE(SUM(CASE WHEN created_at >= (CURRENT_DATE - INTERVAL '30 days') THEN 1 ELSE 0 END), 0) as "newEmployees"
        FROM employees`
     );
 
@@ -281,7 +281,7 @@ export async function getHRDashboard(req: Request, res: Response) {
     );
 
     const [pendingLeaveRes] = await db.query(
-      `SELECT COUNT(*) as pendingLeaveRequests FROM leave_requests WHERE status = 'pending'`
+      `SELECT COUNT(*) as "pendingLeaveRequests" FROM leave_requests WHERE status = 'pending'`
     );
 
     const recentLeaves = await db.query(
@@ -294,7 +294,7 @@ export async function getHRDashboard(req: Request, res: Response) {
     );
 
     const [payrollRes] = await db.query(
-      `SELECT COALESCE(SUM(net_salary), 0) as totalMonthlyPayroll FROM payroll WHERE month = $1 AND year = $2 AND status != 'draft'`,
+      `SELECT COALESCE(SUM(net_salary), 0) as "totalMonthlyPayroll" FROM payroll WHERE month = $1 AND year = $2 AND status != 'draft'`,
       [currentMonth, currentYear]
     );
 
@@ -360,14 +360,14 @@ export async function getManagerDashboard(req: Request, res: Response) {
 
     if (managerId) {
       const [tsRes] = await db.query(
-        `SELECT COUNT(*) as teamSize FROM employees WHERE manager_id = $1 AND status = 'active'`, [managerId]
+        `SELECT COUNT(*) as "teamSize" FROM employees WHERE manager_id = $1 AND status = 'active'`, [managerId]
       );
       teamSize = tsRes?.teamSize || 0;
 
       const [ptRes] = await db.query(
         `SELECT
-          COALESCE(SUM(CASE WHEN a.status IN ('present','late') THEN 1 ELSE 0 END), 0) as presentToday,
-          COALESCE(SUM(CASE WHEN a.status = 'absent' THEN 1 ELSE 0 END), 0) as absentToday
+          COALESCE(SUM(CASE WHEN a.status IN ('present','late') THEN 1 ELSE 0 END), 0) as "presentToday",
+          COALESCE(SUM(CASE WHEN a.status = 'absent' THEN 1 ELSE 0 END), 0) as "absentToday"
          FROM attendance a
          JOIN employees e ON a.employee_id = e.id
          WHERE e.manager_id = $1 AND a.date = $2`,
@@ -386,7 +386,7 @@ export async function getManagerDashboard(req: Request, res: Response) {
       teamAttendance = ta || [];
 
       const [plRes] = await db.query(
-        `SELECT COUNT(*) as pendingLeaves FROM leave_requests lr
+        `SELECT COUNT(*) as "pendingLeaves" FROM leave_requests lr
          JOIN employees e ON lr.employee_id = e.id
          WHERE e.manager_id = $1 AND lr.status = 'pending'`, [managerId]
       );
@@ -415,8 +415,8 @@ export async function getManagerDashboard(req: Request, res: Response) {
 
       const [ptkRes] = await db.query(
         `SELECT
-          COALESCE(SUM(CASE WHEN t.status IN ('todo','in_progress') THEN 1 ELSE 0 END), 0) as pendingTasks,
-          COALESCE(SUM(CASE WHEN t.status != 'completed' AND t.due_date < CURRENT_DATE THEN 1 ELSE 0 END), 0) as overdueTasks
+          COALESCE(SUM(CASE WHEN t.status IN ('todo','in_progress') THEN 1 ELSE 0 END), 0) as "pendingTasks",
+          COALESCE(SUM(CASE WHEN t.status != 'completed' AND t.due_date < CURRENT_DATE THEN 1 ELSE 0 END), 0) as "overdueTasks"
          FROM tasks t
          LEFT JOIN employees e ON t.assigned_to = e.id
          WHERE (e.manager_id = $1 OR t.created_by = $2)`,
@@ -536,7 +536,7 @@ export async function getEmployeeDashboard(req: Request, res: Response) {
           `SELECT * FROM notifications WHERE user_id = $1 ORDER BY created_at DESC LIMIT 5`, [req.user.id]
         ),
         db.query(
-          `SELECT COUNT(*) as unreadNotifications FROM notifications WHERE user_id = $1 AND is_read = 0`,
+          `SELECT COUNT(*) as "unreadNotifications" FROM notifications WHERE user_id = $1 AND is_read = 0`,
           [req.user.id]
         )
       ]);
@@ -567,7 +567,7 @@ export async function getEmployeeDashboard(req: Request, res: Response) {
     const [upcomingHolidays, notifications, notifCountRows] = await Promise.all([
       db.query(`SELECT name, date, type FROM holidays WHERE date >= CURRENT_DATE ORDER BY date ASC LIMIT 5`),
       db.query(`SELECT * FROM notifications WHERE user_id = $1 ORDER BY created_at DESC LIMIT 5`, [req.user.id]),
-      db.query(`SELECT COUNT(*) as unreadNotifications FROM notifications WHERE user_id = $1 AND is_read = 0`, [req.user.id])
+      db.query(`SELECT COUNT(*) as "unreadNotifications" FROM notifications WHERE user_id = $1 AND is_read = 0`, [req.user.id])
     ]);
 
     return successResponse(res, {
