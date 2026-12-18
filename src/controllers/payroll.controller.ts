@@ -45,7 +45,7 @@ export async function getPayrolls(req: Request, res: Response) {
        LEFT JOIN departments d ON e.department_id = d.id
        WHERE ${where}
        ORDER BY p.year DESC, p.month DESC
-       LIMIT ${params.length + 1} OFFSET ${params.length + 2}`,
+       LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
       [...params, limit, offset]
     );
 

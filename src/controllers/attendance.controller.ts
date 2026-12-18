@@ -218,7 +218,7 @@ export async function getAttendance(req: Request, res: Response) {
        LEFT JOIN departments d ON e.department_id = d.id
        WHERE ${where}
        ORDER BY a.date DESC, e.first_name ASC
-       LIMIT ${params.length + 1} OFFSET ${params.length + 2}`,
+       LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
       [...params, limit, offset]
     );
 

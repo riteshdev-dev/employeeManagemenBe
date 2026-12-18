@@ -112,7 +112,7 @@ export async function getAdminDashboard(req: Request, res: Response) {
     const payrollDifference = currAmount - prevAmount;
 
     const monthlyPayrollData = await db.query(
-      `SELECT CONCAT(p.year, '-', LPAD(p.month, 2, '0')) as month,
+      `SELECT CONCAT(p.year, '-', LPAD(p.month::text, 2, '0')) as month,
               COALESCE(SUM(p.net_salary), 0) as amount
        FROM payroll p WHERE p.status != 'draft'
        AND (p.year * 100 + p.month) >= $1

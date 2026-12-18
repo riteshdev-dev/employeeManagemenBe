@@ -42,7 +42,7 @@ export async function getTasks(req: Request, res: Response) {
        LEFT JOIN departments d ON t.department_id = d.id
        LEFT JOIN users u ON t.created_by = u.id
        WHERE ${where}
-       ORDER BY t.created_at DESC LIMIT ${params.length + 1} OFFSET ${params.length + 2}`,
+       ORDER BY t.created_at DESC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
       [...params, limit, offset]
     );
 

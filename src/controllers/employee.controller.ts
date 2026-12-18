@@ -53,7 +53,7 @@ export async function getEmployees(req: Request, res: Response) {
        LEFT JOIN employees m ON e.manager_id = m.id
        WHERE ${where}
        ORDER BY ${safeSort} ${safeOrder}
-       LIMIT ${params.length + 1} OFFSET ${params.length + 2}`,
+       LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
       [...params, limit, offset]
     );
 
