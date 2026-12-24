@@ -4,6 +4,7 @@ import { successResponse, errorResponse, paginatedResponse } from '../utils/resp
 import { getPagination, buildPaginationMeta } from '../utils/pagination.js';
 import { logAudit } from '../utils/audit.js';
 import { createNotification } from '../utils/notification.js';
+import { getIstDateString } from '../utils/attendanceTime.js';
 
 export async function getLeaveTypes(req: Request, res: Response) {
   try {
@@ -325,23 +326,58 @@ export async function applyLeave(req: Request, res: Response) {
     if (empRows.length === 0) return errorResponse(res, 'Employee not found', 404);
     const empId = empRows[0].id;
 
+    const parseDateOnly = (val: unknown): { str: string; date: Date } | null => {
+      const m = String(val || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+      if (!m) return null;
+      const y = Number(m[1]);
+      const mo = Number(m[2]);
+      const d = Number(m[3]);
+      const dt = new Date(Date.UTC(y, mo - 1, d));
+      if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return null;
+      return { str: `${m[1]}-${m[2]}-${m[3]}`, date: dt };
+    };
+
+    const startParsed = parseDateOnly(start_date);
+    const endParsed = parseDateOnly(is_half_day ? start_date : end_date);
+    if (!startParsed || !endParsed) {
+      return errorResponse(res, 'Invalid start date or end date format (expected YYYY-MM-DD)', 400);
+    }
+    const todayIst = getIstDateString();
+    if (startParsed.str < todayIst) {
+      return errorResponse(res, 'Leave cannot be applied for past dates. Please select today or a future date.', 400);
+    }
+    if (endParsed.date < startParsed.date) {
+      return errorResponse(res, 'End date cannot be earlier than start date', 400);
+    }
+
+    const startDateStr = startParsed.str;
+    const endDateStr = endParsed.str;
+
     let days = 0;
     if (is_half_day) {
       days = 0.5;
     } else {
-      const start = new Date(start_date);
-      const end = new Date(end_date);
-      const cur = new Date(start);
-      while (cur <= end) {
-        const day = cur.getDay();
-        if (day !== 0 && day !== 6) days++;
-        cur.setDate(cur.getDate() + 1);
+      // Exclude weekends (Sat/Sun) and public holidays in the selected range
+      const holidayRows = await db.query(
+        `SELECT date FROM holidays WHERE date >= $1 AND date <= $2`,
+        [startDateStr, endDateStr]
+      );
+      const holidaySet = new Set(holidayRows.map((h: any) => String(h.date).slice(0, 10)));
+
+      const cur = new Date(startParsed.date);
+      while (cur <= endParsed.date) {
+        const day = cur.getUTCDay();
+        const iso = cur.toISOString().slice(0, 10);
+        if (day !== 0 && day !== 6 && !holidaySet.has(iso)) days++;
+        cur.setUTCDate(cur.getUTCDate() + 1);
       }
     }
 
-    if (days <= 0) return errorResponse(res, 'Invalid date range', 400);
+    if (days <= 0) {
+      return errorResponse(res, 'Selected date range contains no working days (only weekends or holidays)', 400);
+    }
 
-    const year = new Date(start_date).getFullYear();
+    const year = startParsed.date.getUTCFullYear();
     const balance = await db.query(
       'SELECT id, remaining_days FROM leave_balances WHERE employee_id = $1 AND leave_type_id = $2 AND year = $3',
       [empId, leave_type_id, year]
@@ -359,14 +395,14 @@ export async function applyLeave(req: Request, res: Response) {
 
     const result = await db.query(
       'INSERT INTO leave_requests (employee_id, leave_type_id, start_date, end_date, days, is_half_day, reason) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id',
-      [empId, leave_type_id, start_date, end_date, days, is_half_day ? 1 : 0, reason || null]
+      [empId, leave_type_id, startDateStr, endDateStr, days, is_half_day ? 1 : 0, reason || null]
     );
 
     const hrUsers = await db.query("SELECT id FROM users WHERE role IN ('admin','hr')");
     const empInfo = await db.query('SELECT first_name, last_name FROM employees WHERE id = $1', [empId]);
     const empName = empInfo[0] ? `${empInfo[0].first_name} ${empInfo[0].last_name}` : 'An employee';
     for (const hr of hrUsers) {
-      await createNotification(hr.id, 'New Leave Request', `${empName} has applied for ${leaveName} (${days} days) from ${start_date} to ${end_date}`, 'leave', result[0].id);
+      await createNotification(hr.id, 'New Leave Request', `${empName} has applied for ${leaveName} (${days} days) from ${startDateStr} to ${endDateStr}`, 'leave', result[0].id);
     }
 
     await logAudit(req.user.id, 'CREATE', 'leave_requests', result[0].id, `Applied for ${days} days of ${leaveName}`, req.ip);

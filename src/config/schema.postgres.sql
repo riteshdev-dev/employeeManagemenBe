@@ -75,7 +75,10 @@ CREATE TABLE IF NOT EXISTS attendance (
   date DATE NOT NULL,
   check_in TIME,
   check_out TIME,
-  working_hours NUMERIC(4,2),
+  check_in_at TIMESTAMPTZ NULL,
+  check_out_at TIMESTAMPTZ NULL,
+  working_hours NUMERIC(5,2),
+  working_seconds INTEGER NULL,
   status VARCHAR(20) DEFAULT 'present',
   work_mode VARCHAR(30) DEFAULT 'Office',
   remarks TEXT,
@@ -188,6 +191,9 @@ CREATE TABLE IF NOT EXISTS tasks (
   status VARCHAR(20) DEFAULT 'todo',
   start_date DATE,
   due_date DATE,
+  completion_note TEXT NULL,
+  completed_at TIMESTAMPTZ NULL,
+  completed_by INTEGER NULL REFERENCES employees(id) ON DELETE SET NULL,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
