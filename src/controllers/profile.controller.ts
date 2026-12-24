@@ -5,7 +5,10 @@ import bcrypt from 'bcrypt';
 
 export async function getMe(req: Request, res: Response) {
   try {
-    const userRows = await db.query('SELECT id, name, email, role, is_active, created_at FROM users WHERE id = $1', [req.user.id]);
+    const userRows = await db.query(
+      'SELECT id, name, email, role, is_active, profile_photo, created_at FROM users WHERE id = $1',
+      [req.user.id]
+    );
     if (userRows.length === 0) return errorResponse(res, 'User not found', 404);
 
     const empRows = await db.query(
@@ -18,9 +21,13 @@ export async function getMe(req: Request, res: Response) {
        WHERE e.user_id = $1`, [req.user.id]
     );
 
+    const user = userRows[0];
+    const employee = empRows[0] || null;
+    const profilePhoto = user.profile_photo || employee?.profile_photo || null;
+
     return successResponse(res, {
-      user: userRows[0],
-      employee: empRows[0] || null
+      user: { ...user, profile_photo: profilePhoto },
+      employee: employee ? { ...employee, profile_photo: profilePhoto } : null
     });
   } catch (err) {
     return errorResponse(res, 'Failed to fetch profile');
@@ -30,20 +37,43 @@ export async function getMe(req: Request, res: Response) {
 export async function updateProfile(req: Request, res: Response) {
   try {
     const { name, phone, address, city, state, emergency_contact } = req.body;
+    const cleanName = String(name || '').trim();
+    if (!cleanName) return errorResponse(res, 'Full name is required', 400);
 
-    await db.query('UPDATE users SET name = $1 WHERE id = $2', [name, req.user.id]);
+    await db.query('UPDATE users SET name = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2', [cleanName, req.user.id]);
 
     const empRows = await db.query('SELECT id FROM employees WHERE user_id = $1', [req.user.id]);
     if (empRows.length > 0) {
       await db.query(
-        'UPDATE employees SET phone=$1, address=$2, city=$3, state=$4, emergency_contact=$5 WHERE user_id=$6',
-        [phone||null, address||null, city||null, state||null, emergency_contact||null, req.user.id]
+        'UPDATE employees SET phone=$1, address=$2, city=$3, state=$4, emergency_contact=$5, updated_at=CURRENT_TIMESTAMP WHERE user_id=$6',
+        [phone || null, address || null, city || null, state || null, emergency_contact || null, req.user.id]
       );
     }
 
     return successResponse(res, null, 'Profile updated successfully');
   } catch (err) {
     return errorResponse(res, 'Failed to update profile');
+  }
+}
+
+export async function uploadProfilePhoto(req: Request, res: Response) {
+  try {
+    if (!req.file) {
+      return errorResponse(res, 'Please select an image file (JPEG, PNG, or WEBP)', 400);
+    }
+
+    const photoPath = `/uploads/photos/${req.file.filename}`;
+    await db.query('UPDATE users SET profile_photo = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2', [photoPath, req.user.id]);
+
+    const empRows = await db.query('SELECT id FROM employees WHERE user_id = $1', [req.user.id]);
+    if (empRows.length > 0) {
+      await db.query('UPDATE employees SET profile_photo = $1, updated_at = CURRENT_TIMESTAMP WHERE user_id = $2', [photoPath, req.user.id]);
+    }
+
+    return successResponse(res, { profile_photo: photoPath }, 'Profile photo updated successfully');
+  } catch (err) {
+    console.error('Profile photo upload error:', err);
+    return errorResponse(res, 'Failed to upload profile photo');
   }
 }
 

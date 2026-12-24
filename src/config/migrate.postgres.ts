@@ -127,6 +127,9 @@ async function upgradeModulesAndData(): Promise<void> {
   await db.query(`ALTER TABLE tasks ADD COLUMN IF NOT EXISTS completed_at TIMESTAMPTZ NULL`);
   await db.query(`ALTER TABLE tasks ADD COLUMN IF NOT EXISTS completed_by INTEGER NULL REFERENCES employees(id) ON DELETE SET NULL`);
 
+  // 2b. Users: allow storing profile_photo even for accounts without an employee row (e.g., Super Admin)
+  await db.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_photo VARCHAR(255) NULL`);
+
   // 3. RBAC: remove departments.create and designations.create from non-HR, non-super-admin 'admin' role
   await db.query(`
     UPDATE app_roles

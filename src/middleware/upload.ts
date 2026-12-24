@@ -1,18 +1,18 @@
 import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
-import { fileURLToPath } from 'url';
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+
+// Store uploads at project root (outside dist/) so rebuilds/deploys never wipe uploaded files.
+export const UPLOADS_ROOT = path.resolve(process.cwd(), 'public', 'uploads');
+export const PHOTOS_DIR = path.join(UPLOADS_ROOT, 'photos');
 
 const storage = multer.diskStorage({
   destination: (_req, _file, cb) => {
-    const dir = path.join(__dirname, '../../uploads/photos');
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    cb(null, dir);
+    if (!fs.existsSync(PHOTOS_DIR)) fs.mkdirSync(PHOTOS_DIR, { recursive: true });
+    cb(null, PHOTOS_DIR);
   },
   filename: (_req, file, cb) => {
-    const ext = path.extname(file.originalname);
+    const ext = path.extname(file.originalname).toLowerCase();
     cb(null, `photo_${Date.now()}${ext}`);
   }
 });
