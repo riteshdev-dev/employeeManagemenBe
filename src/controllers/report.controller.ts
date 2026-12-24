@@ -37,11 +37,24 @@ export async function getAttendanceReport(req: Request, res: Response) {
     if (to_date) { where += ` AND a.date <= ${sqlArg(params, to_date)}`; }
     if (employee_id) { where += ` AND a.employee_id = ${sqlArg(params, employee_id)}`; }
     if (department_id) { where += ` AND e.department_id = ${sqlArg(params, department_id)}`; }
-    if (status) { where += ` AND a.status = ${sqlArg(params, status)}`; }
+    if (status) {
+      const s = String(status).toLowerCase();
+      if (s === 'on_leave' || s === 'leave') {
+        where += ` AND a.status IN ('on_leave', 'leave')`;
+      } else {
+        where += ` AND a.status = ${sqlArg(params, s)}`;
+      }
+    }
 
     const rows = await db.query(
       `SELECT a.date, e.employee_code, CONCAT(e.first_name,' ',e.last_name) as employee_name,
-              d.name as department, a.check_in, a.check_out, a.working_hours, a.status, a.remarks
+              d.name as department, a.check_in, a.check_out, a.working_hours,
+              CASE
+                WHEN a.status = 'late' THEN 'present'
+                WHEN a.status = 'leave' THEN 'on_leave'
+                ELSE a.status
+              END as status,
+              a.remarks
        FROM attendance a
        JOIN employees e ON a.employee_id = e.id
        LEFT JOIN departments d ON e.department_id = d.id

@@ -39,17 +39,35 @@ export async function getDesignation(req: Request, res: Response) {
   }
 }
 
+function isHrOrSuperAdmin(req: Request): boolean {
+  const role = (req.user?.role || '').toLowerCase();
+  return !!req.user?.isSuperAdmin || role === 'super_admin' || role === 'hr';
+}
+
 export async function createDesignation(req: Request, res: Response) {
   try {
-    const { name, department_id, description, level } = req.body;
+    if (!isHrOrSuperAdmin(req)) {
+      return errorResponse(res, 'Only HR and Super Admin can add designations', 403);
+    }
+    const name = String(req.body?.name || '').trim();
+    const { department_id, description, level } = req.body;
     if (!name) return errorResponse(res, 'Designation name is required', 400);
 
+    const deptIdVal = department_id || null;
+    const dup = await db.query(
+      'SELECT id FROM designations WHERE LOWER(TRIM(name)) = LOWER(TRIM($1)) AND COALESCE(department_id, 0) = COALESCE($2::int, 0)',
+      [name, deptIdVal]
+    );
+    if (dup.length > 0) {
+      return errorResponse(res, 'Designation name already exists for this department', 409);
+    }
+
     const result = await db.query(
-      'INSERT INTO designations (name, department_id, description, level) VALUES ($1,$2,$3,$4) RETURNING id',
-      [name, department_id || null, description || null, level || 1]
+      'INSERT INTO designations (name, department_id, description, level) VALUES ($1,$2,$3,$4) RETURNING *',
+      [name, deptIdVal, description || null, level || 1]
     );
     await logAudit(req.user.id, 'CREATE', 'designations', result[0].id, `Created designation ${name}`, req.ip);
-    return successResponse(res, { id: result[0].id }, 'Designation created successfully', 201);
+    return successResponse(res, result[0], 'Designation created successfully', 201);
   } catch (err) {
     return errorResponse(res, 'Failed to create designation');
   }
@@ -58,14 +76,25 @@ export async function createDesignation(req: Request, res: Response) {
 export async function updateDesignation(req: Request, res: Response) {
   try {
     const { id } = req.params;
-    const { name, department_id, description, level, status } = req.body;
+    const name = req.body?.name !== undefined ? String(req.body.name).trim() : '';
+    const { department_id, description, level, status } = req.body;
 
     const existing = await db.query('SELECT id FROM designations WHERE id = $1', [id]);
     if (existing.length === 0) return errorResponse(res, 'Designation not found', 404);
+    if (!name) return errorResponse(res, 'Designation name is required', 400);
+
+    const deptIdVal = department_id || null;
+    const dup = await db.query(
+      'SELECT id FROM designations WHERE LOWER(TRIM(name)) = LOWER(TRIM($1)) AND COALESCE(department_id, 0) = COALESCE($2::int, 0) AND id != $3',
+      [name, deptIdVal, id]
+    );
+    if (dup.length > 0) {
+      return errorResponse(res, 'Designation name already exists for this department', 409);
+    }
 
     await db.query(
       'UPDATE designations SET name=$1, department_id=$2, description=$3, level=$4, status=$5 WHERE id=$6',
-      [name, department_id || null, description || null, level || 1, status || 'active', id]
+      [name, deptIdVal, description || null, level || 1, status || 'active', id]
     );
     await logAudit(req.user.id, 'UPDATE', 'designations', parseInt(String(id), 10), `Updated designation ${name}`, req.ip);
     return successResponse(res, null, 'Designation updated successfully');

@@ -1,12 +1,14 @@
 import type { Request, Response } from 'express';
 import { db } from '../config/db.js';
 import { successResponse, errorResponse } from '../utils/response.js';
+import { enrichAttendanceRecord, getIstDateParts, getIstDateString } from '../utils/attendanceTime.js';
 
 export async function getAdminDashboard(req: Request, res: Response) {
   try {
-    const today = new Date().toISOString().split('T')[0];
-    const currentMonth = new Date().getMonth() + 1;
-    const currentYear = new Date().getFullYear();
+    const istNow = getIstDateParts();
+    const today = istNow.date;
+    const currentMonth = istNow.month;
+    const currentYear = istNow.year;
 
     // 1. Employee stats
     const [empStats] = await db.query(
@@ -27,29 +29,37 @@ export async function getAdminDashboard(req: Request, res: Response) {
     const [mgrRes] = await db.query(`SELECT COUNT(*) as "totalManagers" FROM users WHERE role = 'manager' AND is_active = 1`);
     const totalManagers = mgrRes?.totalManagers || 0;
 
-    // 4. Attendance Stats for Today
+    // 4. Attendance Stats for Today (Only present, absent, on_leave)
     const [attStats] = await db.query(
       `SELECT
-        COALESCE(SUM(CASE WHEN status = 'present' THEN 1 ELSE 0 END), 0) as present,
+        COALESCE(SUM(CASE WHEN status IN ('present','late') THEN 1 ELSE 0 END), 0) as present,
         COALESCE(SUM(CASE WHEN status = 'absent' THEN 1 ELSE 0 END), 0) as absent,
-        COALESCE(SUM(CASE WHEN status = 'late' THEN 1 ELSE 0 END), 0) as late,
-        COALESCE(SUM(CASE WHEN status = 'leave' THEN 1 ELSE 0 END), 0) as "leave",
-        COALESCE(SUM(CASE WHEN status = 'half_day' THEN 1 ELSE 0 END), 0) as "halfDay"
+        COALESCE(SUM(CASE WHEN status IN ('on_leave','leave') THEN 1 ELSE 0 END), 0) as "onLeave"
        FROM attendance WHERE date = $1`,
       [today]
     );
 
-    // On leave today
+    // Approved leave today (pending/rejected leaves do NOT count as On Leave)
     const [leaveRes] = await db.query(
       `SELECT COUNT(DISTINCT employee_id) as "onLeave" FROM leave_requests
        WHERE status = 'approved' AND start_date <= $1 AND end_date >= $2`, [today, today]
     );
-    const onLeaveToday = leaveRes?.onLeave || 0;
+    const onLeaveToday = Math.max(Number(leaveRes?.onLeave || 0), Number(attStats?.onLeave || 0));
 
-    // Attendance rate
-    const totalActive = empStats?.activeEmployees || 0;
-    const totalPresentAndLate = (attStats?.present || 0) + (attStats?.late || 0);
-    const attendanceRate = totalActive > 0 ? parseFloat(((totalPresentAndLate / totalActive) * 100).toFixed(1)) : 0;
+    // Only mark employees absent on a working day, non-holiday, after the cutoff hour (IST)
+    const cutoffHour = Number(process.env.ATTENDANCE_ABSENT_CUTOFF_HOUR || 11);
+    const istDateObj = new Date(`${today}T12:00:00+05:30`);
+    const isWeekend = istDateObj.getUTCDay() === 0 || istDateObj.getUTCDay() === 6;
+    const holidayCheck = await db.query(`SELECT 1 FROM holidays WHERE date = $1 LIMIT 1`, [today]);
+    const isHoliday = holidayCheck.length > 0;
+    const isAfterCutoff = istNow.hour >= cutoffHour;
+
+    const totalActive = Number(empStats?.activeEmployees || 0);
+    const totalPresent = Number(attStats?.present || 0);
+    const computedAbsent = (!isWeekend && !isHoliday && isAfterCutoff)
+      ? Math.max(Number(attStats?.absent || 0), Math.max(0, totalActive - totalPresent - onLeaveToday))
+      : 0;
+    const attendanceRate = totalActive > 0 ? parseFloat(((totalPresent / totalActive) * 100).toFixed(1)) : 0;
 
     // 5. Leave stats & Type breakdown
     const [pendingLeaveRes] = await db.query(
@@ -190,18 +200,14 @@ export async function getAdminDashboard(req: Request, res: Response) {
       totalManagers: totalManagers || 0,
 
       // Attendance
-      presentToday: attStats?.present || 0,
-      absentToday: attStats?.absent || 0,
-      lateToday: attStats?.late || 0,
-      halfDayToday: attStats?.halfDay || 0,
-      onLeaveToday: onLeaveToday || 0,
+      presentToday: totalPresent,
+      absentToday: computedAbsent,
+      onLeaveToday: onLeaveToday,
       attendanceRate: attendanceRate,
       attendanceStats: {
-        present: attStats?.present || 0,
-        absent: attStats?.absent || 0,
-        late: attStats?.late || 0,
-        leave: attStats?.leave || 0,
-        halfDay: attStats?.halfDay || 0
+        present: totalPresent,
+        absent: computedAbsent,
+        on_leave: onLeaveToday
       },
 
       // Leaves
@@ -258,9 +264,10 @@ export async function getAdminDashboard(req: Request, res: Response) {
 
 export async function getHRDashboard(req: Request, res: Response) {
   try {
-    const today = new Date().toISOString().split('T')[0];
-    const currentMonth = new Date().getMonth() + 1;
-    const currentYear = new Date().getFullYear();
+    const istNow = getIstDateParts();
+    const today = istNow.date;
+    const currentMonth = istNow.month;
+    const currentYear = istNow.year;
 
     const [empStats] = await db.query(
       `SELECT
@@ -272,10 +279,9 @@ export async function getHRDashboard(req: Request, res: Response) {
 
     const [attStats] = await db.query(
       `SELECT
-        COALESCE(SUM(CASE WHEN status = 'present' THEN 1 ELSE 0 END), 0) as present,
+        COALESCE(SUM(CASE WHEN status IN ('present','late') THEN 1 ELSE 0 END), 0) as present,
         COALESCE(SUM(CASE WHEN status = 'absent' THEN 1 ELSE 0 END), 0) as absent,
-        COALESCE(SUM(CASE WHEN status = 'late' THEN 1 ELSE 0 END), 0) as late,
-        COALESCE(SUM(CASE WHEN status = 'leave' THEN 1 ELSE 0 END), 0) as "leave"
+        COALESCE(SUM(CASE WHEN status IN ('on_leave','leave') THEN 1 ELSE 0 END), 0) as "onLeave"
        FROM attendance WHERE date = $1`,
       [today]
     );
@@ -323,8 +329,7 @@ export async function getHRDashboard(req: Request, res: Response) {
       attendanceSummary: {
         present: attStats?.present || 0,
         absent: attStats?.absent || 0,
-        late: attStats?.late || 0,
-        leave: attStats?.leave || 0
+        on_leave: attStats?.onLeave || 0
       },
       pendingLeaveCount: pendingLeaveRes?.pendingLeaveRequests || 0,
       pendingLeaves: recentLeaves || [],
@@ -342,7 +347,7 @@ export async function getHRDashboard(req: Request, res: Response) {
 
 export async function getManagerDashboard(req: Request, res: Response) {
   try {
-    const today = new Date().toISOString().split('T')[0];
+    const today = getIstDateString();
 
     const managerRow = await db.query('SELECT id, first_name, last_name FROM employees WHERE user_id = $1', [req.user.id]);
     const managerId = managerRow[0]?.id || null;
@@ -464,8 +469,10 @@ export async function getManagerDashboard(req: Request, res: Response) {
 
 export async function getEmployeeDashboard(req: Request, res: Response) {
   try {
-    const today = new Date().toISOString().split('T')[0];
-    const currentYear = new Date().getFullYear();
+    const now = new Date();
+    const istNow = getIstDateParts(now);
+    const today = istNow.date;
+    const currentYear = istNow.year;
 
     const empRows = await db.query(
       `SELECT e.*, d.name as department_name, des.name as designation_name
@@ -498,7 +505,13 @@ export async function getEmployeeDashboard(req: Request, res: Response) {
         notifications,
         notifCountRows
       ] = await Promise.all([
-        db.query(`SELECT * FROM attendance WHERE employee_id = $1 AND date = $2`, [empId, today]),
+        db.query(
+          `SELECT * FROM attendance
+           WHERE employee_id = $1 AND ((check_in IS NOT NULL AND check_out IS NULL) OR date = $2)
+           ORDER BY (CASE WHEN check_in IS NOT NULL AND check_out IS NULL THEN 0 ELSE 1 END), date DESC, id DESC
+           LIMIT 1`,
+          [empId, today]
+        ),
         db.query(
           `SELECT lt.name as leave_type_name, lb.total_days, lb.used_days, lb.remaining_days
            FROM leave_balances lb JOIN leave_types lt ON lb.leave_type_id = lt.id
@@ -541,7 +554,7 @@ export async function getEmployeeDashboard(req: Request, res: Response) {
         )
       ]);
 
-      todayAttendance = attRows?.[0] || null;
+      todayAttendance = attRows?.[0] ? enrichAttendanceRecord(attRows[0], now) : null;
       leaveBalances = lb || [];
       pendingLeaveRequests = plr || [];
       myTasks = tasks || [];

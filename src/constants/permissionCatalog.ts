@@ -212,8 +212,8 @@ export const LEGACY_DEFAULT_GRANTS: Record<string, string[]> = {
   admin: [
     'dashboard.view',
     'employees.view', 'employees.create', 'employees.edit', 'employees.delete',
-    'departments.view', 'departments.create', 'departments.edit', 'departments.delete',
-    'designations.view', 'designations.create', 'designations.edit', 'designations.delete',
+    'departments.view', 'departments.edit', 'departments.delete',
+    'designations.view', 'designations.edit', 'designations.delete',
     'attendance.view', 'attendance.edit', 'attendance.checkin',
     'leaves.view', 'leaves.create', 'leaves.approve', 'leaves.reject', 'leaves.manage_balances',
     'payroll.view', 'payroll.create', 'payroll.edit', 'payroll.delete', 'payroll.process', 'payroll.mark_paid',

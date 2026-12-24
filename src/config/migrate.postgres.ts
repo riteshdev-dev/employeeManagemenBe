@@ -63,6 +63,86 @@ async function collapseRbacTables(): Promise<void> {
 }
 
 /**
+ * Safely extend the attendance table with UTC timestamp and exact duration columns
+ * without deleting or modifying any historical attendance records.
+ */
+async function upgradeAttendanceTable(): Promise<void> {
+  await db.query(`ALTER TABLE attendance ADD COLUMN IF NOT EXISTS check_in_at TIMESTAMPTZ NULL`);
+  await db.query(`ALTER TABLE attendance ADD COLUMN IF NOT EXISTS check_out_at TIMESTAMPTZ NULL`);
+  await db.query(`ALTER TABLE attendance ADD COLUMN IF NOT EXISTS working_seconds INTEGER NULL`);
+  await db.query(`ALTER TABLE attendance ALTER COLUMN working_hours TYPE NUMERIC(5,2)`);
+
+  // Check for existing duplicate records before enforcing the unique constraint.
+  const dups = await db.query(`
+    SELECT employee_id, date, COUNT(*) AS cnt
+    FROM attendance
+    GROUP BY employee_id, date
+    HAVING COUNT(*) > 1
+  `);
+  if (dups.length > 0) {
+    console.warn(
+      `WARNING: Found ${dups.length} duplicate (employee_id, date) group(s) in attendance. ` +
+      `Unique constraint NOT added automatically. Resolve duplicates manually first.`
+    );
+    return;
+  }
+
+  const existingUnique = await db.query(`
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid = 'attendance'::regclass
+      AND contype = 'u'
+      AND pg_get_constraintdef(oid) = 'UNIQUE (employee_id, date)'
+  `);
+  if (existingUnique.length === 0) {
+    await db.query(`
+      ALTER TABLE attendance
+      ADD CONSTRAINT attendance_employee_id_date_key UNIQUE (employee_id, date)
+    `);
+    console.log('Added UNIQUE (employee_id, date) constraint to attendance');
+  }
+}
+
+/**
+ * Normalize legacy attendance statuses, add task completion note columns,
+ * and restrict departments.create / designations.create away from admin (HR & Super Admin only).
+ * Preserves all historical records without deleting any data.
+ */
+async function upgradeModulesAndData(): Promise<void> {
+  // 1. Attendance: migrate existing 'late' records with valid check_in -> 'present'
+  const lateUpdated = await db.query(
+    `UPDATE attendance SET status = 'present' WHERE status = 'late' AND check_in IS NOT NULL RETURNING id`
+  );
+  if (lateUpdated.length > 0) {
+    console.log(`Migrated ${lateUpdated.length} 'late' attendance record(s) to 'present'`);
+  }
+  const leaveUpdated = await db.query(
+    `UPDATE attendance SET status = 'on_leave' WHERE status = 'leave' RETURNING id`
+  );
+  if (leaveUpdated.length > 0) {
+    console.log(`Migrated ${leaveUpdated.length} 'leave' attendance record(s) to 'on_leave'`);
+  }
+
+  // 2. Tasks: add completion metadata columns
+  await db.query(`ALTER TABLE tasks ADD COLUMN IF NOT EXISTS completion_note TEXT NULL`);
+  await db.query(`ALTER TABLE tasks ADD COLUMN IF NOT EXISTS completed_at TIMESTAMPTZ NULL`);
+  await db.query(`ALTER TABLE tasks ADD COLUMN IF NOT EXISTS completed_by INTEGER NULL REFERENCES employees(id) ON DELETE SET NULL`);
+
+  // 3. RBAC: remove departments.create and designations.create from non-HR, non-super-admin 'admin' role
+  await db.query(`
+    UPDATE app_roles
+    SET permissions = COALESCE((
+      SELECT jsonb_agg(elem)
+      FROM jsonb_array_elements(permissions) AS elem
+      WHERE NOT (
+        (elem->>'module_key' = 'departments' AND elem->>'action_key' = 'create')
+        OR (elem->>'module_key' = 'designations' AND elem->>'action_key' = 'create')
+      )
+    ), '[]'::jsonb)
+    WHERE slug = 'admin'
+  `);
+}
+
+/**
  * Creates the PostgreSQL schema if missing, then seeds RBAC defaults.
  * Does not touch MySQL.
  */
@@ -75,6 +155,8 @@ async function migratePostgres(): Promise<void> {
     await db.query(statement);
   }
   console.log('PostgreSQL schema is ready');
+  await upgradeAttendanceTable();
+  await upgradeModulesAndData();
   await collapseRbacTables();
   await seedRbac(db);
   console.log('RBAC defaults seeded');

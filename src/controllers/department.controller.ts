@@ -31,20 +31,29 @@ export async function getDepartment(req: Request, res: Response) {
   }
 }
 
+function isHrOrSuperAdmin(req: Request): boolean {
+  const role = (req.user?.role || '').toLowerCase();
+  return !!req.user?.isSuperAdmin || role === 'super_admin' || role === 'hr';
+}
+
 export async function createDepartment(req: Request, res: Response) {
   try {
-    const { name, description, head_id } = req.body;
+    if (!isHrOrSuperAdmin(req)) {
+      return errorResponse(res, 'Only HR and Super Admin can add departments', 403);
+    }
+    const name = String(req.body?.name || '').trim();
+    const { description, head_id } = req.body;
     if (!name) return errorResponse(res, 'Department name is required', 400);
 
-    const existing = await db.query('SELECT id FROM departments WHERE name = $1', [name]);
+    const existing = await db.query('SELECT id FROM departments WHERE LOWER(TRIM(name)) = LOWER(TRIM($1))', [name]);
     if (existing.length > 0) return errorResponse(res, 'Department name already exists', 409);
 
     const result = await db.query(
-      'INSERT INTO departments (name, description, head_id) VALUES ($1,$2,$3) RETURNING id',
+      'INSERT INTO departments (name, description, head_id) VALUES ($1,$2,$3) RETURNING *',
       [name, description || null, head_id || null]
     );
     await logAudit(req.user.id, 'CREATE', 'departments', result[0].id, `Created department ${name}`, req.ip);
-    return successResponse(res, { id: result[0].id }, 'Department created successfully', 201);
+    return successResponse(res, result[0], 'Department created successfully', 201);
   } catch (err) {
     return errorResponse(res, 'Failed to create department');
   }
@@ -53,16 +62,16 @@ export async function createDepartment(req: Request, res: Response) {
 export async function updateDepartment(req: Request, res: Response) {
   try {
     const { id } = req.params;
-    const { name, description, head_id, status } = req.body;
+    const name = req.body?.name !== undefined ? String(req.body.name).trim() : '';
+    const { description, head_id, status } = req.body;
 
     const existing = await db.query('SELECT id FROM departments WHERE id = $1', [id]);
     if (existing.length === 0) return errorResponse(res, 'Department not found', 404);
+    if (!name) return errorResponse(res, 'Department name is required', 400);
 
-    // Check name uniqueness (excluding current)
-    if (name) {
-      const dup = await db.query('SELECT id FROM departments WHERE name = $1 AND id != $2', [name, id]);
-      if (dup.length > 0) return errorResponse(res, 'Department name already exists', 409);
-    }
+    // Case-insensitive name uniqueness check (excluding current)
+    const dup = await db.query('SELECT id FROM departments WHERE LOWER(TRIM(name)) = LOWER(TRIM($1)) AND id != $2', [name, id]);
+    if (dup.length > 0) return errorResponse(res, 'Department name already exists', 409);
 
     await db.query(
       'UPDATE departments SET name=$1, description=$2, head_id=$3, status=$4 WHERE id=$5',
