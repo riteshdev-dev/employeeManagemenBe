@@ -6,7 +6,7 @@ import { getManagers } from '../controllers/auth.controller.js';
 import {
   getEmployees, getEmployee, getEmployeeProfile,
   createEmployee, updateEmployee, deleteEmployee,
-  toggleEmployeeStatus, uploadProfilePhoto
+  toggleEmployeeStatus, getEmployeePhoto, uploadProfilePhoto
 } from '../controllers/employee.controller.js';
 
 const router = express.Router();
@@ -14,6 +14,7 @@ const router = express.Router();
 router.get('/profile', authMiddleware, getEmployeeProfile);
 router.get('/managers', authMiddleware, getManagers);
 router.get('/', authMiddleware, requirePermission('employees', 'view'), getEmployees);
+router.get('/:id/photo', authMiddleware, getEmployeePhoto);
 router.get('/:id', authMiddleware, getEmployee);
 router.post('/', authMiddleware, requirePermission('employees', 'create'), createEmployee);
 router.put('/:id', authMiddleware, requirePermission('employees', 'edit'), updateEmployee);
