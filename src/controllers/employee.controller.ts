@@ -1,6 +1,7 @@
 import type { Request, Response } from 'express';
 import { db, sqlArg } from '../config/db.js';
 import { successResponse, errorResponse, paginatedResponse } from '../utils/response.js';
+import { sendSafePhoto } from '../utils/safePhoto.js';
 import { getPagination, buildPaginationMeta } from '../utils/pagination.js';
 import { logAudit } from '../utils/audit.js';
 import { createNotification } from '../utils/notification.js';
@@ -258,6 +259,53 @@ export async function toggleEmployeeStatus(req: Request, res: Response) {
     return successResponse(res, { status: newStatus }, `Employee ${newStatus === 'active' ? 'activated' : 'deactivated'} successfully`);
   } catch (err) {
     return errorResponse(res, 'Failed to toggle status');
+  }
+}
+
+export async function getEmployeePhoto(req: Request, res: Response) {
+  try {
+    const rawId = String(req.params.id || '').trim();
+    if (!/^\d+$/.test(rawId)) {
+      return errorResponse(res, 'Invalid employee ID', 400);
+    }
+
+    const empRows = await db.query(
+      'SELECT id, user_id, manager_id, profile_photo FROM employees WHERE id = $1',
+      [rawId]
+    );
+    if (empRows.length === 0) {
+      return errorResponse(res, 'Employee not found', 404);
+    }
+
+    const target = empRows[0];
+    const userRole = (req.user?.role || '').toLowerCase();
+    const isPrivileged = !!req.user?.isSuperAdmin || ['super_admin', 'admin', 'hr'].includes(userRole);
+    const isSelf = target.user_id !== null && Number(target.user_id) === Number(req.user.id);
+
+    let allowed = isPrivileged || isSelf;
+    if (!allowed && userRole === 'manager') {
+      const mgrRows = await db.query('SELECT id FROM employees WHERE user_id = $1', [req.user.id]);
+      if (mgrRows.length > 0 && Number(target.manager_id) === Number(mgrRows[0].id)) {
+        allowed = true;
+      }
+    }
+
+    if (!allowed) {
+      return errorResponse(res, "You don't have permission to view this employee's photo", 403);
+    }
+
+    if (!target.profile_photo) {
+      return errorResponse(res, 'Employee photo not found', 404);
+    }
+
+    const sent = sendSafePhoto(res, target.profile_photo);
+    if (!sent) {
+      return errorResponse(res, 'Employee photo not available', 404);
+    }
+    return;
+  } catch (err) {
+    console.error('Get employee photo error:', err);
+    return errorResponse(res, 'Failed to load employee photo');
   }
 }
 

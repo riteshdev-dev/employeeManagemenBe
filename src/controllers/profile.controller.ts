@@ -1,6 +1,7 @@
 import type { Request, Response } from 'express';
 import { db } from '../config/db.js';
 import { successResponse, errorResponse } from '../utils/response.js';
+import { sendSafePhoto } from '../utils/safePhoto.js';
 import bcrypt from 'bcrypt';
 
 export async function getMe(req: Request, res: Response) {
@@ -53,6 +54,27 @@ export async function updateProfile(req: Request, res: Response) {
     return successResponse(res, null, 'Profile updated successfully');
   } catch (err) {
     return errorResponse(res, 'Failed to update profile');
+  }
+}
+
+export async function getMyProfilePhoto(req: Request, res: Response) {
+  try {
+    const userRows = await db.query('SELECT profile_photo FROM users WHERE id = $1', [req.user.id]);
+    const empRows = await db.query('SELECT profile_photo FROM employees WHERE user_id = $1', [req.user.id]);
+    const storedPath = userRows[0]?.profile_photo || empRows[0]?.profile_photo || null;
+
+    if (!storedPath) {
+      return errorResponse(res, 'Profile photo not found', 404);
+    }
+
+    const sent = sendSafePhoto(res, storedPath);
+    if (!sent) {
+      return errorResponse(res, 'Profile photo not available', 404);
+    }
+    return;
+  } catch (err) {
+    console.error('Get my profile photo error:', err);
+    return errorResponse(res, 'Failed to load profile photo');
   }
 }
 

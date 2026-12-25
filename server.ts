@@ -44,7 +44,8 @@ app.use(cors({
 
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
-app.use('/uploads', express.static(path.resolve(process.cwd(), 'public', 'uploads')));
+// /uploads is intentionally NOT mounted publicly. Employee photos are served only via
+// authenticated API endpoints (/api/profile/me/photo and /api/employees/:id/photo).
 
 // Prevent 304 empty responses that break the Angular UI
 app.use('/api', (_req: Request, res: Response, next: NextFunction) => {
